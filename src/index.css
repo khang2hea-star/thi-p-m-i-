@@ -36,16 +36,10 @@ html {
   font-family: var(--font-sans);
 }
 
-/* Soft pastel paper canvas with subtle watercolor pink wash */
+/* Unified velvety blush-pink tone matching the invitation cleanly from top to bottom */
 .invitation-backdrop {
-  background-color: #fdf2f7;
-  background-image:
-    radial-gradient(circle at 12% 16%, rgba(255, 210, 229, 0.72) 0%, transparent 40%),
-    radial-gradient(circle at 88% 12%, rgba(246, 200, 225, 0.6) 0%, transparent 36%),
-    radial-gradient(circle at 18% 54%, rgba(255, 226, 238, 0.78) 0%, transparent 42%),
-    radial-gradient(circle at 85% 60%, rgba(245, 202, 224, 0.65) 0%, transparent 40%),
-    radial-gradient(circle at 50% 92%, rgba(252, 204, 226, 0.75) 0%, transparent 48%),
-    linear-gradient(180deg, #fff5f9 0%, #fce8f1 42%, #fdeef5 74%, #f8d8e7 100%);
+  background-color: #f6e9f0;
+  background-image: linear-gradient(180deg, #f9eff4 0%, #f6e9f0 45%, #f4e4ed 100%);
 }
 
 /* White comic outline around display heading like the reference video */
@@ -105,14 +99,14 @@ html {
     90deg,
     transparent 0px,
     transparent 10px,
-    #fff7fb 10px,
-    #fff7fb 24px,
+    #f6e9f0 10px,
+    #f6e9f0 24px,
     transparent 24px,
     transparent 34px
   );
   height: 11px;
   border-radius: 2px;
-  opacity: 0.92;
+  opacity: 0.94;
 }
 
 /* Smooth compositor-only animations */

@@ -13,7 +13,6 @@ import {
   parseGuestNameFromSearch,
   sanitizePhoneHref,
 } from './utils/invitation';
-import { MusicBoxPlayer } from './utils/musicPlayer';
 import {
   CallButtonSticker,
   CandyCaneSticker,
@@ -36,6 +35,7 @@ import { PhotoLightbox } from './components/PhotoLightbox';
 
 const LOCAL_CONFIG_KEY = 'ky-yeu-config-v1';
 const LOCAL_RSVPS_KEY = 'ky-yeu-rsvps-v1';
+const BG_MUSIC_URL = '/assets/aistudio/Following_-_Watch_videos_from_creators_you_follow_-_TikTok_6d2464f0.mp3';
 
 function readInitialConfig(): InvitationConfig {
   if (typeof window !== 'undefined') {
@@ -87,7 +87,8 @@ export default function App() {
   const [isSubmittingRsvp, setIsSubmittingRsvp] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
-  const playerRef = useRef<MusicBoxPlayer | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const userPausedRef = useRef(false);
 
   // Sync with backend Express store on load (never overwrite an explicit shared link config!)
   useEffect(() => {
@@ -124,20 +125,70 @@ export default function App() {
     void loadState();
     return () => {
       active = false;
-      playerRef.current?.stop();
     };
   }, [hasUrlConfig]);
 
+  // Auto-play background MP3 when anyone enters the page, with seamless first-gesture fallback
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.volume = 0.72;
+
+    const cleanupUnlock = () => {
+      window.removeEventListener('pointerdown', tryUnlock);
+      window.removeEventListener('touchstart', tryUnlock);
+      window.removeEventListener('click', tryUnlock);
+      window.removeEventListener('keydown', tryUnlock);
+    };
+
+    const attemptPlay = async () => {
+      if (userPausedRef.current) return;
+      try {
+        await audio.play();
+        setIsMusicPlaying(true);
+        cleanupUnlock();
+      } catch {
+        setIsMusicPlaying(false);
+      }
+    };
+
+    const tryUnlock = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      if (target && target.closest('[data-testid="music-toggle"]')) return;
+      void attemptPlay();
+    };
+
+    const onPlay = () => setIsMusicPlaying(true);
+    const onPause = () => setIsMusicPlaying(false);
+    audio.addEventListener('play', onPlay);
+    audio.addEventListener('pause', onPause);
+
+    void attemptPlay();
+    window.addEventListener('pointerdown', tryUnlock, { passive: true });
+    window.addEventListener('touchstart', tryUnlock, { passive: true });
+    window.addEventListener('click', tryUnlock, { passive: true });
+    window.addEventListener('keydown', tryUnlock);
+
+    return () => {
+      cleanupUnlock();
+      audio.removeEventListener('play', onPlay);
+      audio.removeEventListener('pause', onPause);
+    };
+  }, []);
+
   function toggleMusic() {
-    if (!playerRef.current) {
-      playerRef.current = new MusicBoxPlayer();
-    }
-    if (isMusicPlaying) {
-      playerRef.current.stop();
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (!audio.paused) {
+      userPausedRef.current = true;
+      audio.pause();
       setIsMusicPlaying(false);
     } else {
-      playerRef.current.start();
-      setIsMusicPlaying(true);
+      userPausedRef.current = false;
+      void audio
+        .play()
+        .then(() => setIsMusicPlaying(true))
+        .catch(() => setIsMusicPlaying(false));
     }
   }
 
@@ -335,8 +386,19 @@ export default function App() {
         </button>
       </div>
 
-      {/* Main vertical scrapbook invitation card */}
-      <main className="relative z-10 mx-auto w-full max-w-[560px] min-h-screen bg-gradient-to-b from-[#fff7fb]/90 via-[#fdebf3]/92 to-[#fadce9]/95 sm:my-6 sm:rounded-[28px] sm:shadow-[0_24px_60px_rgba(86,40,76,0.16)] sm:border sm:border-white/80 overflow-hidden pb-6">
+      {/* Background audio element using the uploaded track */}
+      <audio
+        ref={audioRef}
+        src={BG_MUSIC_URL}
+        autoPlay
+        loop
+        preload="auto"
+        playsInline
+        aria-hidden="true"
+      />
+
+      {/* Main vertical scrapbook invitation card — seamlessly matches the page background color */}
+      <main className="relative z-10 mx-auto w-full max-w-[560px] min-h-screen bg-transparent sm:my-4 overflow-hidden pb-6">
         {/* ======================== HERO SECTION ======================== */}
         <section className="relative px-4 sm:px-7 pt-16 sm:pt-12 pb-6">
           {/* Drifting cute doodles inside hero */}
@@ -630,6 +692,7 @@ export default function App() {
       {/* Fixed spinning vinyl music disc toggle (bottom-left exact match from video) */}
       <button
         type="button"
+        data-testid="music-toggle"
         onClick={toggleMusic}
         aria-label={isMusicPlaying ? 'Tắt nhạc nền' : 'Bật nhạc nền kỷ yếu'}
         aria-pressed={isMusicPlaying}
