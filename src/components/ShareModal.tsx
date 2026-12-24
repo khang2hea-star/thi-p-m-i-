@@ -94,7 +94,7 @@ export function ShareModal({ open, config, accentPrimary, onClose }: ShareModalP
         <p className="mb-2.5 flex items-start gap-1.5 text-xs text-[#4f2d49]">
           <Check className="h-3.5 w-3.5 text-[#b63c71] shrink-0 mt-0.5" />
           <span>
-            Link dưới đây đã <strong>gói sẵn toàn bộ nội dung bạn đã sửa</strong> (tên, lớp, trường, ngày giờ, địa chỉ, SĐT, lời nhắn & màu sắc) — gửi sang máy khác sẽ giữ nguyên!
+            Link dưới đây đã <strong>gói sẵn toàn bộ nội dung bạn đã sửa</strong> (tên, lớp, trường, ngày giờ, địa chỉ, SĐT & lời nhắn) — gửi sang máy khác sẽ giữ nguyên!
           </span>
         </p>
 
@@ -102,7 +102,7 @@ export function ShareModal({ open, config, accentPrimary, onClose }: ShareModalP
           <div className="mb-3 flex items-start gap-2 rounded-lg bg-[#fff3e8] border border-[#f2cda9] px-3 py-2 text-[11px] leading-snug text-[#7a4218]">
             <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-[#c76a22]" />
             <span>
-              Ảnh bạn tải trực tiếp từ máy chỉ hiện trên thiết bị này. Để bạn bè cũng thấy ảnh thật, hãy dán <strong>link ảnh (`https://...`)</strong> trong mục <strong>Chỉnh sửa → Hình ảnh</strong> (hoặc gửi ảnh cho AI gắn sẵn vào web nhé).
+              Ảnh bạn tải trực tiếp từ máy chỉ hiện trên thiết bị này. Để bạn bè cũng thấy ảnh thật, hãy dán <strong>link ảnh (`https://...`)</strong> trong mục <strong>Chỉnh sửa → Hình ảnh</strong> (hoặc bật Storage → Blob trên Vercel nhé).
             </span>
           </div>
         )}

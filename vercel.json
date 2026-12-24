@@ -3,6 +3,9 @@
   "buildCommand": "npx vite build",
   "outputDirectory": "dist",
   "rewrites": [
-    { "source": "/((?!api/).*)", "destination": "/index.html" }
+    {
+      "source": "/((?!api/|assets/|bg-music\\.mp3|.*\\.(?:mp3|png|jpg|jpeg|webp|svg|ico|css|js|json|woff2?)$).*)",
+      "destination": "/index.html"
+    }
   ]
 }

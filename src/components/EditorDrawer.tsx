@@ -1,10 +1,11 @@
 import React, { useState, useRef } from 'react';
-import { X, Upload, RotateCcw, Check } from 'lucide-react';
+import { X, Upload, RotateCcw, Check, Lock } from 'lucide-react';
 import type { InvitationConfig } from '../types/invitation';
-import { THEME_ACCENT_PALETTE, sanitizePhoneHref } from '../utils/invitation';
+import { DEFAULT_INVITATION_CONFIG, THEME_ACCENT_PALETTE, sanitizePhoneHref } from '../utils/invitation';
 
 interface EditorDrawerProps {
   open: boolean;
+  initialTab?: 'info' | 'photos';
   config: InvitationConfig;
   isSaving: boolean;
   onClose: () => void;
@@ -41,13 +42,14 @@ function resizeImageToDataUrl(file: File, maxWidth = 960, quality = 0.82): Promi
 
 export function EditorDrawer({
   open,
+  initialTab = 'info',
   config,
   isSaving,
   onClose,
   onSave,
   onResetDefaults,
 }: EditorDrawerProps) {
-  const [tab, setTab] = useState<'info' | 'photos' | 'theme'>('info');
+  const [tab, setTab] = useState<'info' | 'photos'>(initialTab);
   const [draft, setDraft] = useState<InvitationConfig>(config);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
@@ -57,6 +59,7 @@ export function EditorDrawer({
 
   if (open && !prevOpenRef.current) {
     setDraft(config);
+    setTab(initialTab);
     setUploadError(null);
     setUploadNotice(null);
     setUploadingSlot(null);
@@ -144,10 +147,12 @@ export function EditorDrawer({
   async function handleSaveClick() {
     const normalized: InvitationConfig = {
       ...draft,
-      hostName: draft.hostName.trim() || 'Minh Anh',
-      polaroidCaption: draft.polaroidCaption.trim() || draft.hostName.trim() || 'Minh Anh',
+      hostName: draft.hostName.trim() || DEFAULT_INVITATION_CONFIG.hostName,
+      polaroidCaption: draft.polaroidCaption.trim() || draft.hostName.trim() || DEFAULT_INVITATION_CONFIG.hostName,
       callButtonLabel: draft.callButtonLabel.trim() || `Gọi Cho ${draft.hostName.trim() || 'Mình'}`,
       phoneHref: sanitizePhoneHref(draft.phoneDisplay || draft.phoneHref),
+      // Keep default color permanently locked
+      themeAccent: 'plum',
       updatedAt: new Date().toISOString(),
     };
     await onSave(normalized);
@@ -188,13 +193,12 @@ export function EditorDrawer({
           </button>
         </div>
 
-        {/* Segmented tabs */}
+        {/* Segmented tabs (Info & Photos — theme color is permanently locked) */}
         <div className="px-5 pt-3.5">
-          <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#f4e4ed] p-1">
+          <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#f4e4ed] p-1">
             {[
               { id: 'info' as const, label: 'Thông tin' },
               { id: 'photos' as const, label: 'Hình ảnh' },
-              { id: 'theme' as const, label: 'Màu sắc' },
             ].map((item) => (
               <button
                 key={item.id}
@@ -216,6 +220,13 @@ export function EditorDrawer({
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
           {tab === 'info' && (
             <>
+              <div className="flex items-start gap-2 rounded-xl bg-[#f6e8f1] border border-[#e5c7d9] px-3 py-2 text-[11px] text-[#56284c] leading-snug">
+                <Lock className="h-3.5 w-3.5 shrink-0 mt-0.5 text-[#56284c]" />
+                <span>
+                  Màu nền hồng phấn sữa nhấn tím mận được cố định làm mặc định.
+                </span>
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="ed-hostName" className={labelClass}>Tên của bạn</label>
@@ -342,6 +353,17 @@ export function EditorDrawer({
                   className={inputClass}
                   placeholder="0912 345 678"
                 />
+              </div>
+
+              <div className="pt-3 border-t border-[#edd5e2]">
+                <button
+                  type="button"
+                  onClick={() => void onResetDefaults()}
+                  className="inline-flex items-center gap-2 text-xs font-medium text-[#8c527a] hover:text-[#b52a53] cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Khôi phục nội dung mẫu ban đầu</span>
+                </button>
               </div>
             </>
           )}
@@ -485,51 +507,6 @@ export function EditorDrawer({
               </div>
             </div>
           )}
-
-          {tab === 'theme' && (
-            <div className="space-y-4">
-              <p className="text-sm text-[#6b3c60]">
-                Chọn tông màu nhấn cho dải giấy rách, viền khung và các nút chính trên thiệp:
-              </p>
-              <div className="grid grid-cols-1 gap-2.5">
-                {(Object.keys(THEME_ACCENT_PALETTE) as Array<InvitationConfig['themeAccent']>).map((key) => {
-                  const palette = THEME_ACCENT_PALETTE[key];
-                  const active = draft.themeAccent === key;
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => setDraft((prev) => ({ ...prev, themeAccent: key }))}
-                      className={`flex items-center justify-between rounded-xl px-4 py-3 border text-left transition-colors cursor-pointer ${
-                        active ? 'bg-white shadow-sm' : 'bg-white/60 hover:bg-white'
-                      }`}
-                      style={{ borderColor: active ? palette.primary : '#ead0de' }}
-                    >
-                      <span className="flex items-center gap-3">
-                        <span
-                          className="h-6 w-6 rounded-full border border-white shadow-sm"
-                          style={{ backgroundColor: palette.primary }}
-                        />
-                        <span className="text-sm font-semibold text-[#3a1935]">{palette.label}</span>
-                      </span>
-                      {active && <Check className="h-4 w-4 text-[#4a2243]" />}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="pt-4 border-t border-[#edd5e2]">
-                <button
-                  type="button"
-                  onClick={() => void onResetDefaults()}
-                  className="inline-flex items-center gap-2 text-xs font-medium text-[#8c527a] hover:text-[#b52a53] cursor-pointer"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Khôi phục nội dung mẫu ban đầu</span>
-                </button>
-              </div>
-            </div>
-          )}
         </div>
 
         {/* Footer */}
@@ -546,7 +523,7 @@ export function EditorDrawer({
             disabled={isSaving}
             onClick={() => void handleSaveClick()}
             className="min-h-[44px] flex-[1.6] inline-flex items-center justify-center gap-1.5 rounded-lg px-4 text-sm font-semibold text-white shadow-sm cursor-pointer disabled:opacity-65"
-            style={{ backgroundColor: THEME_ACCENT_PALETTE[draft.themeAccent].primary }}
+            style={{ backgroundColor: THEME_ACCENT_PALETTE.plum.primary }}
           >
             {savedToast ? (
               <>

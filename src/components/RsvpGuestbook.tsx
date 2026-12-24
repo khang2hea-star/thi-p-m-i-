@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { Check, Download, Trash2, Heart } from 'lucide-react';
+import { Check, Download, Trash2, Heart, Users } from 'lucide-react';
 import type { AttendanceStatus, RsvpEntry } from '../types/invitation';
 import {
   buildRsvpsCsv,
   computeRsvpStats,
   filterRsvps,
-  formatShortVietnameseDate,
+  formatRelativeVietnameseTime,
   validateRsvpInput,
 } from '../utils/invitation';
 
@@ -21,6 +21,7 @@ interface RsvpGuestbookProps {
     status: AttendanceStatus;
   }) => Promise<boolean>;
   onDeleteRsvp: (id: string) => Promise<void>;
+  onOpenAttendees?: () => void;
   isAdminMode: boolean;
   isSubmitting: boolean;
   syncNotice?: string | null;
@@ -45,6 +46,7 @@ export function RsvpGuestbook({
   accentBorder,
   onSubmitRsvp,
   onDeleteRsvp,
+  onOpenAttendees,
   isAdminMode,
   isSubmitting,
   syncNotice,
@@ -277,17 +279,29 @@ export function RsvpGuestbook({
             </p>
           </div>
 
-          {entries.length > 0 && (
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              className="inline-flex items-center gap-1.5 min-h-[36px] px-2.5 text-xs font-medium text-[#5c2c52] hover:text-[#3a1935] underline-offset-4 hover:underline cursor-pointer whitespace-nowrap shrink-0"
-              aria-label="Xuất danh sách xác nhận ra file CSV"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Xuất CSV</span>
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {onOpenAttendees && (
+              <button
+                type="button"
+                onClick={onOpenAttendees}
+                className="inline-flex items-center gap-1.5 min-h-[34px] rounded-full bg-white/90 border border-[#e3c3d4] px-3 text-xs font-semibold text-[#56284c] hover:bg-white cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Users className="h-3.5 w-3.5" />
+                <span>Xem ai đi</span>
+              </button>
+            )}
+            {entries.length > 0 && (
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="inline-flex items-center gap-1.5 min-h-[36px] px-2 text-xs font-medium text-[#5c2c52] hover:text-[#3a1935] underline-offset-4 hover:underline cursor-pointer whitespace-nowrap shrink-0"
+                aria-label="Xuất danh sách xác nhận ra file CSV"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>CSV</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Filter tabs */}
@@ -346,7 +360,9 @@ export function RsvpGuestbook({
                         <span aria-hidden="true">· </span>
                         {entry.status === 'attending' ? 'Sẽ tham gia' : 'Bận mất rồi'}
                         <span aria-hidden="true"> · </span>
-                        <span className="tabular-nums">{formatShortVietnameseDate(entry.createdAt)}</span>
+                        <span className="tabular-nums">
+                          {formatRelativeVietnameseTime(entry.updatedAt || entry.createdAt)}
+                        </span>
                       </span>
                     </div>
                     <p className="mt-1.5 text-[14px] leading-relaxed text-[#552d4e] break-words">

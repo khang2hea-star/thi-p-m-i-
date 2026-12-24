@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -7,9 +8,10 @@ import {
   DEFAULT_INVITATION_CONFIG,
   INITIAL_SEED_RSVPS,
   sanitizePhoneHref,
+  upsertRsvpByKey,
   validateRsvpInput,
 } from './src/utils/invitation.ts';
-import type { InvitationConfig, RsvpEntry } from './src/types/invitation.ts';
+import type { InvitationConfig, InvitationSnapshot, RsvpEntry } from './src/types/invitation.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -53,6 +55,7 @@ function readStore(): StoreData {
           invitation: {
             ...DEFAULT_INVITATION_CONFIG,
             ...parsed.invitation,
+            themeAccent: 'plum',
             filmPhotos:
               Array.isArray(parsed.invitation.filmPhotos) && parsed.invitation.filmPhotos.length === 5
                 ? parsed.invitation.filmPhotos
@@ -96,6 +99,46 @@ function isSafeImageDataOrUrl(value: unknown): string {
     return trimmed.slice(0, 1000);
   }
   return '';
+}
+
+function getHashedClientIp(req: express.Request): string {
+  const fwd = req.headers['x-forwarded-for'];
+  const rawIp =
+    (typeof fwd === 'string' ? fwd.split(',')[0] : Array.isArray(fwd) ? fwd[0] : '')?.trim() ||
+    req.socket.remoteAddress ||
+    'local';
+  return crypto.createHash('sha256').update(`ky-yeu:${rawIp}`).digest('hex').slice(0, 16);
+}
+
+function sanitizeSnapshot(raw: unknown): InvitationSnapshot | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const pick = (key: string, max: number) =>
+    typeof obj[key] === 'string' ? String(obj[key]).trim().slice(0, max) : '';
+  const hostName = pick('hostName', 50);
+  if (!hostName) return undefined;
+  const snap: InvitationSnapshot = {
+    hostName,
+    classNameLabel: pick('classNameLabel', 40),
+    schoolName: pick('schoolName', 120),
+    addressText: pick('addressText', 200),
+    monthLabel: pick('monthLabel', 24),
+    dayNumber: pick('dayNumber', 8),
+    weekdayLabel: pick('weekdayLabel', 24),
+    timeLabel: pick('timeLabel', 24),
+    quote: pick('quote', 220),
+    phoneDisplay: pick('phoneDisplay', 25),
+    polaroidCaption: pick('polaroidCaption', 50) || hostName,
+  };
+  const img = pick('polaroidImageUrl', 1000);
+  if (img.startsWith('https://') || img.startsWith('http://') || (img.startsWith('/') && !img.startsWith('//'))) {
+    snap.polaroidImageUrl = img;
+  }
+  return snap;
+}
+
+function stripPrivateRsvpKeys(entries: RsvpEntry[]): RsvpEntry[] {
+  return entries.map(({ submitterKey: _ignore, ...rest }) => rest);
 }
 
 async function startServer() {
@@ -186,7 +229,16 @@ async function startServer() {
   // Load current yearbook invitation & guestbook
   app.get('/api/state', (_req, res) => {
     const store = readStore();
-    res.json(store);
+    res.json({
+      invitation: store.invitation,
+      rsvps: stripPrivateRsvpKeys(store.rsvps),
+    });
+  });
+
+  // Load attendee RSVP list
+  app.get('/api/rsvps', (_req, res) => {
+    const store = readStore();
+    res.json({ rsvps: stripPrivateRsvpKeys(store.rsvps) });
   });
 
   // Update invitation configuration
@@ -194,13 +246,6 @@ async function startServer() {
     const body = (req.body || {}) as Record<string, unknown>;
     const store = readStore();
     const prev = store.invitation;
-
-    const allowedAccents = ['plum', 'rose', 'lavender'] as const;
-    const accent =
-      typeof body.themeAccent === 'string' &&
-      (allowedAccents as readonly string[]).includes(body.themeAccent)
-        ? (body.themeAccent as InvitationConfig['themeAccent'])
-        : prev.themeAccent;
 
     const incomingPhotos = Array.isArray(body.filmPhotos) ? body.filmPhotos : prev.filmPhotos;
     const sanitizedPhotos = prev.filmPhotos.map((defaultItem, idx) => {
@@ -234,7 +279,7 @@ async function startServer() {
       polaroidCaption: sanitizeString(body.polaroidCaption, hostName, 50),
       polaroidImageUrl: isSafeImageDataOrUrl(body.polaroidImageUrl),
       filmPhotos: sanitizedPhotos,
-      themeAccent: accent,
+      themeAccent: 'plum',
       updatedAt: new Date().toISOString(),
     };
 
@@ -254,7 +299,7 @@ async function startServer() {
     res.json({ invitation: updated });
   });
 
-  // Create a new RSVP entry
+  // Create or replace latest RSVP entry per client IP
   app.post('/api/rsvps', (req, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
     const guestName = typeof body.guestName === 'string' ? body.guestName : '';
@@ -268,6 +313,8 @@ async function startServer() {
     }
 
     const store = readStore();
+    const submitterKey = getHashedClientIp(req);
+    const nowIso = new Date().toISOString();
     const entry: RsvpEntry = {
       id: `rsvp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       guestName: guestName.trim().slice(0, 60),
@@ -275,12 +322,21 @@ async function startServer() {
         message.trim().slice(0, 300) ||
         (status === 'attending' ? 'Hẹn gặp lại bạn ở buổi chụp nhé!' : 'Tiếc quá, hẹn bạn dịp khác nha!'),
       status: status as 'attending' | 'declined',
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      submitterKey,
+      invitationSnapshot: sanitizeSnapshot(body.invitationSnapshot),
     };
 
-    const nextRsvps = [entry, ...store.rsvps].slice(0, 300);
+    const { list, replaced } = upsertRsvpByKey(store.rsvps, entry, submitterKey);
+    const nextRsvps = list.slice(0, 300);
     writeStore({ ...store, rsvps: nextRsvps });
-    res.status(201).json({ entry });
+    const { submitterKey: _ignore, ...publicEntry } = entry;
+    res.status(201).json({
+      entry: publicEntry,
+      rsvps: stripPrivateRsvpKeys(nextRsvps),
+      replaced,
+    });
   });
 
   // Delete an RSVP entry
@@ -289,7 +345,7 @@ async function startServer() {
     const store = readStore();
     const nextRsvps = store.rsvps.filter((item) => item.id !== targetId);
     writeStore({ ...store, rsvps: nextRsvps });
-    res.json({ deletedId: targetId });
+    res.json({ deletedId: targetId, rsvps: stripPrivateRsvpKeys(nextRsvps) });
   });
 
   if (!isProd) {

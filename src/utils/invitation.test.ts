@@ -4,15 +4,18 @@ import {
   DEFAULT_INVITATION_CONFIG,
   buildGoogleMapsEmbedUrl,
   buildGoogleMapsSearchUrl,
+  buildInvitationSnapshot,
   buildPersonalizedInviteUrl,
   buildRsvpsCsv,
   computeRsvpStats,
   decodeInvitationFromToken,
   extractInvitationTokenFromLocation,
   filterRsvps,
+  formatRelativeVietnameseTime,
   hasLocalUploadedPhotos,
   parseGuestNameFromSearch,
   sanitizePhoneHref,
+  upsertRsvpByKey,
   validateRsvpInput,
 } from './invitation';
 import type { RsvpEntry } from '../types/invitation';
@@ -57,7 +60,23 @@ test('personalized invite URL builds and parses Vietnamese names cleanly', () =>
   assert.equal(buildPersonalizedInviteUrl('https://example.com/', '   '), 'https://example.com/');
 });
 
-test('encode and decode invitation config preserves Vietnamese text and excludes local data images', () => {
+test('encode and decode invitation config preserves Vietnamese text, shareable URLs, and locks plum color', () => {
+  const localCustom = {
+    ...DEFAULT_INVITATION_CONFIG,
+    hostName: 'Gia Khang',
+    polaroidImageUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+  };
+  assert.equal(hasLocalUploadedPhotos(localCustom), true);
+  const localUrl = buildPersonalizedInviteUrl('https://demo.vercel.app/', 'Bảo Trâm', localCustom);
+  const localDecoded = decodeInvitationFromToken(
+    extractInvitationTokenFromLocation(
+      localUrl.slice(localUrl.indexOf('?'), localUrl.indexOf('#')),
+      localUrl.slice(localUrl.indexOf('#'))
+    )
+  );
+  assert.ok(localDecoded);
+  assert.equal(localDecoded.polaroidImageUrl, '');
+
   const custom = {
     ...DEFAULT_INVITATION_CONFIG,
     hostName: 'Gia Khang',
@@ -74,11 +93,11 @@ test('encode and decode invitation config preserves Vietnamese text and excludes
     phoneHref: '0987654321',
     callButtonLabel: 'Gọi Cho Gia Khang',
     polaroidCaption: 'Gia Khang',
-    polaroidImageUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+    polaroidImageUrl: 'https://example.com/my-photo.jpg',
     themeAccent: 'rose' as const,
   };
 
-  assert.equal(hasLocalUploadedPhotos(custom), true);
+  assert.equal(hasLocalUploadedPhotos(custom), false);
 
   const shareUrl = buildPersonalizedInviteUrl('https://demo.vercel.app/', 'Bảo Trâm', custom);
   const hash = shareUrl.slice(shareUrl.indexOf('#'));
@@ -91,8 +110,8 @@ test('encode and decode invitation config preserves Vietnamese text and excludes
   assert.equal(decoded.classNameLabel, 'Lớp 9A3');
   assert.equal(decoded.schoolName, 'Trường THCS Nguyễn Du');
   assert.equal(decoded.dayNumber, '15');
-  assert.equal(decoded.themeAccent, 'rose');
-  assert.equal(decoded.polaroidImageUrl, '');
+  assert.equal(decoded.themeAccent, 'plum');
+  assert.equal(decoded.polaroidImageUrl, 'https://example.com/my-photo.jpg');
   assert.equal(parseGuestNameFromSearch(search), 'Bảo Trâm');
 });
 
@@ -113,4 +132,38 @@ test('buildRsvpsCsv escapes quotes and includes Vietnamese status', () => {
   ]);
   assert.ok(csv.includes('"My ""Minh"""'));
   assert.ok(csv.includes('"Tham gia"'));
+});
+
+test('formatRelativeVietnameseTime outputs minutes, hours, and days accurately', () => {
+  const now = new Date('2026-05-10T12:00:00.000Z').getTime();
+  assert.equal(formatRelativeVietnameseTime('2026-05-10T11:59:30.000Z', now), 'Vừa xong');
+  assert.equal(formatRelativeVietnameseTime('2026-05-10T11:45:00.000Z', now), '15 phút trước');
+  assert.equal(formatRelativeVietnameseTime('2026-05-10T09:00:00.000Z', now), '3 giờ trước');
+  assert.equal(formatRelativeVietnameseTime('2026-05-08T12:00:00.000Z', now), '2 ngày trước');
+});
+
+test('upsertRsvpByKey replaces previous submission from same IP/key and keeps snapshot', () => {
+  const snap = buildInvitationSnapshot({ ...DEFAULT_INVITATION_CONFIG, hostName: 'Ngọc Bích' });
+  const existing: RsvpEntry[] = [
+    { id: 'old-ip1', guestName: 'Minh', message: 'Đi', status: 'attending', createdAt: '2026-05-01T10:00:00Z', submitterKey: 'ip-1' },
+    { id: 'ip2', guestName: 'Lan', message: 'Đi nha', status: 'attending', createdAt: '2026-05-01T09:00:00Z', submitterKey: 'ip-2' },
+  ];
+  const updated: RsvpEntry = {
+    id: 'new-ip1',
+    guestName: 'Minh',
+    message: 'Đổi ý bận rồi',
+    status: 'declined',
+    createdAt: '2026-05-01T12:00:00Z',
+    updatedAt: '2026-05-01T12:00:00Z',
+    submitterKey: 'ip-1',
+    invitationSnapshot: snap,
+  };
+
+  const result = upsertRsvpByKey(existing, updated, 'ip-1');
+  assert.equal(result.replaced, true);
+  assert.equal(result.list.length, 2);
+  assert.equal(result.list[0].id, 'new-ip1');
+  assert.equal(result.list[0].status, 'declined');
+  assert.equal(result.list[0].invitationSnapshot?.hostName, 'Ngọc Bích');
+  assert.equal(result.list[1].id, 'ip2');
 });

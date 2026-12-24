@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { MapPin, Pencil, Share2, Volume2, VolumeX } from 'lucide-react';
+import { MapPin, Pencil, Share2, Users, Volume2, VolumeX } from 'lucide-react';
 import type { AttendanceStatus, InvitationConfig, RsvpEntry } from './types/invitation';
 import {
   DEFAULT_INVITATION_CONFIG,
@@ -7,11 +7,13 @@ import {
   THEME_ACCENT_PALETTE,
   buildGoogleMapsEmbedUrl,
   buildGoogleMapsSearchUrl,
+  buildInvitationSnapshot,
   decodeInvitationFromToken,
   encodeInvitationToToken,
   extractInvitationTokenFromLocation,
   parseGuestNameFromSearch,
   sanitizePhoneHref,
+  upsertRsvpByKey,
 } from './utils/invitation';
 import {
   CallButtonSticker,
@@ -32,10 +34,37 @@ import { RsvpGuestbook } from './components/RsvpGuestbook';
 import { EditorDrawer } from './components/EditorDrawer';
 import { ShareModal } from './components/ShareModal';
 import { PhotoLightbox } from './components/PhotoLightbox';
+import { AttendeesModal } from './components/AttendeesModal';
 
 const LOCAL_CONFIG_KEY = 'ky-yeu-config-v1';
 const LOCAL_RSVPS_KEY = 'ky-yeu-rsvps-v1';
-const BG_MUSIC_URL = '/assets/aistudio/Following_-_Watch_videos_from_creators_you_follow_-_TikTok_6d2464f0.mp3';
+const LOCAL_CLIENT_KEY = 'ky-yeu-client-id-v1';
+const BG_MUSIC_PRIMARY = '/bg-music.mp3';
+const BG_MUSIC_FALLBACK = '/assets/aistudio/Following_-_Watch_videos_from_creators_you_follow_-_TikTok_6d2464f0.mp3';
+
+function getOrCreateClientKey(): string {
+  try {
+    const existing = localStorage.getItem(LOCAL_CLIENT_KEY);
+    if (existing) return existing;
+    const generated = `dev-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+    localStorage.setItem(LOCAL_CLIENT_KEY, generated);
+    return generated;
+  } catch {
+    return 'dev-local';
+  }
+}
+
+function enforceLockedColor(cfg: InvitationConfig): InvitationConfig {
+  return {
+    ...DEFAULT_INVITATION_CONFIG,
+    ...cfg,
+    themeAccent: 'plum',
+    filmPhotos:
+      Array.isArray(cfg.filmPhotos) && cfg.filmPhotos.length === 5
+        ? cfg.filmPhotos
+        : DEFAULT_INVITATION_CONFIG.filmPhotos,
+  };
+}
 
 function readInitialConfig(): InvitationConfig {
   if (typeof window !== 'undefined') {
@@ -43,13 +72,13 @@ function readInitialConfig(): InvitationConfig {
     if (token) {
       const fromUrl = decodeInvitationFromToken(token);
       if (fromUrl) {
-        return fromUrl;
+        return enforceLockedColor(fromUrl);
       }
     }
   }
   try {
     const saved = localStorage.getItem(LOCAL_CONFIG_KEY);
-    if (saved) return { ...DEFAULT_INVITATION_CONFIG, ...JSON.parse(saved) };
+    if (saved) return enforceLockedColor(JSON.parse(saved) as InvitationConfig);
   } catch {
     // ignore storage errors
   }
@@ -80,9 +109,13 @@ export default function App() {
   );
 
   const [editorOpen, setEditorOpen] = useState(false);
+  const [editorTab, setEditorTab] = useState<'info' | 'photos'>('info');
   const [shareOpen, setShareOpen] = useState(false);
+  const [attendeesOpen, setAttendeesOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [musicSrc, setMusicSrc] = useState(BG_MUSIC_PRIMARY);
   const [isMusicPlaying, setIsMusicPlaying] = useState(false);
+  const [userManuallyPaused, setUserManuallyPaused] = useState(false);
   const [isSavingConfig, setIsSavingConfig] = useState(false);
   const [isSubmittingRsvp, setIsSubmittingRsvp] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
@@ -95,6 +128,23 @@ export default function App() {
     let active = true;
     async function loadState() {
       try {
+        const res = await fetch('/api/rsvps');
+        if (res.ok) {
+          const data = (await res.json()) as { rsvps?: RsvpEntry[] };
+          if (active && Array.isArray(data.rsvps) && data.rsvps.length > 0) {
+            setRsvps(data.rsvps);
+            try {
+              localStorage.setItem(LOCAL_RSVPS_KEY, JSON.stringify(data.rsvps));
+            } catch {
+              // ignore
+            }
+          }
+          return;
+        }
+      } catch {
+        // Offline / static fallback keeps localStorage state
+      }
+      try {
         const res = await fetch('/api/state');
         if (!res.ok) return;
         const data = (await res.json()) as {
@@ -103,9 +153,10 @@ export default function App() {
         };
         if (!active) return;
         if (data.invitation && !hasUrlConfig) {
-          setConfig(data.invitation);
+          const locked = enforceLockedColor(data.invitation);
+          setConfig(locked);
           try {
-            localStorage.setItem(LOCAL_CONFIG_KEY, JSON.stringify(data.invitation));
+            localStorage.setItem(LOCAL_CONFIG_KEY, JSON.stringify(locked));
           } catch {
             // ignore quota errors
           }
@@ -128,7 +179,7 @@ export default function App() {
     };
   }, [hasUrlConfig]);
 
-  // Auto-play background MP3 when anyone enters the page, with seamless first-gesture fallback
+  // Auto-play background MP3 when anyone enters the page, with seamless multi-gesture fallback
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -136,9 +187,11 @@ export default function App() {
 
     const cleanupUnlock = () => {
       window.removeEventListener('pointerdown', tryUnlock);
-      window.removeEventListener('touchstart', tryUnlock);
+      window.removeEventListener('pointerup', tryUnlock);
+      window.removeEventListener('touchend', tryUnlock);
       window.removeEventListener('click', tryUnlock);
       window.removeEventListener('keydown', tryUnlock);
+      window.removeEventListener('scroll', tryUnlock);
     };
 
     const attemptPlay = async () => {
@@ -165,8 +218,10 @@ export default function App() {
 
     void attemptPlay();
     window.addEventListener('pointerdown', tryUnlock, { passive: true });
-    window.addEventListener('touchstart', tryUnlock, { passive: true });
+    window.addEventListener('pointerup', tryUnlock, { passive: true });
+    window.addEventListener('touchend', tryUnlock, { passive: true });
     window.addEventListener('click', tryUnlock, { passive: true });
+    window.addEventListener('scroll', tryUnlock, { passive: true });
     window.addEventListener('keydown', tryUnlock);
 
     return () => {
@@ -174,17 +229,19 @@ export default function App() {
       audio.removeEventListener('play', onPlay);
       audio.removeEventListener('pause', onPause);
     };
-  }, []);
+  }, [musicSrc]);
 
   function toggleMusic() {
     const audio = audioRef.current;
     if (!audio) return;
     if (!audio.paused) {
       userPausedRef.current = true;
+      setUserManuallyPaused(true);
       audio.pause();
       setIsMusicPlaying(false);
     } else {
       userPausedRef.current = false;
+      setUserManuallyPaused(false);
       void audio
         .play()
         .then(() => setIsMusicPlaying(true))
@@ -192,17 +249,23 @@ export default function App() {
     }
   }
 
+  function openEditor(tab: 'info' | 'photos' = 'info') {
+    setEditorTab(tab);
+    setEditorOpen(true);
+  }
+
   async function handleSaveConfig(nextConfig: InvitationConfig) {
+    const locked = enforceLockedColor(nextConfig);
     setIsSavingConfig(true);
-    setConfig(nextConfig);
+    setConfig(locked);
     try {
-      localStorage.setItem(LOCAL_CONFIG_KEY, JSON.stringify(nextConfig));
+      localStorage.setItem(LOCAL_CONFIG_KEY, JSON.stringify(locked));
     } catch {
       // ignore quota
     }
     // Always sync edited details into URL hash so even copying the address bar works across devices on Vercel!
     try {
-      const token = encodeInvitationToToken(nextConfig);
+      const token = encodeInvitationToToken(locked);
       const nextUrl = `${window.location.pathname}${window.location.search}#d=${token}`;
       window.history.replaceState(null, '', nextUrl);
     } catch {
@@ -212,11 +275,11 @@ export default function App() {
       const res = await fetch('/api/invitation', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(nextConfig),
+        body: JSON.stringify(locked),
       });
       if (res.ok) {
         const data = (await res.json()) as { invitation?: InvitationConfig };
-        if (data.invitation) setConfig(data.invitation);
+        if (data.invitation) setConfig(enforceLockedColor(data.invitation));
       }
     } catch {
       // fallback already saved in URL hash & localStorage
@@ -255,46 +318,74 @@ export default function App() {
   }): Promise<boolean> {
     setIsSubmittingRsvp(true);
     setSyncNotice(null);
+    const nowIso = new Date().toISOString();
+    const invitationSnapshot = buildInvitationSnapshot(config);
+    const clientKey = getOrCreateClientKey();
     const localEntry: RsvpEntry = {
       id: `local-${Date.now()}`,
       guestName: payload.guestName,
       message: payload.message,
       status: payload.status,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      submitterKey: clientKey,
+      invitationSnapshot,
     };
 
     try {
       const res = await fetch('/api/rsvps', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, invitationSnapshot }),
       });
       if (res.ok) {
-        const data = (await res.json()) as { entry?: RsvpEntry };
-        const saved = data.entry || localEntry;
-        setRsvps((prev) => {
-          const next = [saved, ...prev];
+        const data = (await res.json()) as {
+          entry?: RsvpEntry;
+          rsvps?: RsvpEntry[];
+          replaced?: boolean;
+        };
+        if (Array.isArray(data.rsvps)) {
+          setRsvps(data.rsvps);
           try {
-            localStorage.setItem(LOCAL_RSVPS_KEY, JSON.stringify(next));
+            localStorage.setItem(LOCAL_RSVPS_KEY, JSON.stringify(data.rsvps));
           } catch {
             // ignore
           }
-          return next;
-        });
+        } else {
+          const saved = data.entry || localEntry;
+          setRsvps((prev) => {
+            const { list } = upsertRsvpByKey(prev, saved, clientKey);
+            try {
+              localStorage.setItem(LOCAL_RSVPS_KEY, JSON.stringify(list));
+            } catch {
+              // ignore
+            }
+            return list;
+          });
+        }
+        if (data.replaced) {
+          setSyncNotice('Đã cập nhật phản hồi mới nhất của bạn (mỗi IP chỉ giữ 1 lượt mới nhất).');
+        }
         return true;
       }
       throw new Error('Server error');
     } catch {
+      let wasReplaced = false;
       setRsvps((prev) => {
-        const next = [localEntry, ...prev];
+        const { list, replaced } = upsertRsvpByKey(prev, localEntry, clientKey);
+        wasReplaced = replaced;
         try {
-          localStorage.setItem(LOCAL_RSVPS_KEY, JSON.stringify(next));
+          localStorage.setItem(LOCAL_RSVPS_KEY, JSON.stringify(list));
         } catch {
           // ignore
         }
-        return next;
+        return list;
       });
-      setSyncNotice('Đã lưu tạm trên trình duyệt của bạn.');
+      setSyncNotice(
+        wasReplaced
+          ? 'Đã cập nhật lượt mới nhất trên máy này (bật Vercel Blob để đồng bộ chung mọi người).'
+          : 'Đã lưu tạm trên trình duyệt này (bật Vercel Blob để đồng bộ chung mọi người).'
+      );
       return true;
     } finally {
       setIsSubmittingRsvp(false);
@@ -312,13 +403,16 @@ export default function App() {
       return next;
     });
     try {
-      await fetch(`/api/rsvps/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const res = await fetch(`/api/rsvps?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+      if (!res.ok) {
+        await fetch(`/api/rsvps/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      }
     } catch {
       // already removed locally
     }
   }
 
-  const palette = THEME_ACCENT_PALETTE[config.themeAccent] || THEME_ACCENT_PALETTE.plum;
+  const palette = THEME_ACCENT_PALETTE.plum;
   const mapsSearchUrl = buildGoogleMapsSearchUrl(config.mapQuery || config.addressText);
   const mapsEmbedUrl = buildGoogleMapsEmbedUrl(config.mapQuery || config.addressText);
   const safePhoneHref = sanitizePhoneHref(config.phoneHref || config.phoneDisplay);
@@ -367,18 +461,28 @@ export default function App() {
       <div className="fixed top-3 right-3 sm:top-4 sm:right-5 z-40 flex items-center gap-2">
         <button
           type="button"
+          onClick={() => setAttendeesOpen(true)}
+          aria-label="Xem danh sách ai tham gia"
+          className="min-h-[40px] inline-flex items-center gap-1.5 rounded-full bg-white/88 backdrop-blur-md px-3 text-xs font-semibold text-[#4a2243] border border-[#ebd0de] shadow-sm hover:bg-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+        >
+          <Users className="h-3.5 w-3.5" />
+          <span className="tabular-nums">{rsvps.length}</span>
+          <span className="hidden sm:inline">Người dự</span>
+        </button>
+        <button
+          type="button"
           onClick={() => setShareOpen(true)}
           aria-label="Tạo link mời bạn bè"
-          className="min-h-[40px] inline-flex items-center gap-1.5 rounded-full bg-white/88 backdrop-blur-md px-3.5 text-xs font-semibold text-[#4a2243] border border-[#ebd0de] shadow-sm hover:bg-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          className="min-h-[40px] inline-flex items-center gap-1.5 rounded-full bg-white/88 backdrop-blur-md px-3 sm:px-3.5 text-xs font-semibold text-[#4a2243] border border-[#ebd0de] shadow-sm hover:bg-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
         >
           <Share2 className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">Chia sẻ</span>
         </button>
         <button
           type="button"
-          onClick={() => setEditorOpen(true)}
+          onClick={() => openEditor('info')}
           aria-label="Chỉnh sửa thông tin thiệp"
-          className="min-h-[40px] inline-flex items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-white shadow-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          className="min-h-[40px] inline-flex items-center gap-1.5 rounded-full px-3 sm:px-3.5 text-xs font-semibold text-white shadow-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
           style={{ backgroundColor: palette.primary }}
         >
           <Pencil className="h-3.5 w-3.5" />
@@ -386,10 +490,15 @@ export default function App() {
         </button>
       </div>
 
-      {/* Background audio element using the uploaded track */}
+      {/* Background audio element using the clean short MP3 path with fallback */}
       <audio
         ref={audioRef}
-        src={BG_MUSIC_URL}
+        src={musicSrc}
+        onError={() => {
+          if (musicSrc !== BG_MUSIC_FALLBACK) {
+            setMusicSrc(BG_MUSIC_FALLBACK);
+          }
+        }}
         autoPlay
         loop
         preload="auto"
@@ -446,7 +555,7 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => setEditorOpen(true)}
+                onClick={() => openEditor('photos')}
                 aria-label="Mở chỉnh sửa ảnh Polaroid"
                 className="group relative block w-full -rotate-[4.5deg] rounded-[3px] bg-white p-2.5 pb-4 sm:p-3 sm:pb-5 shadow-[0_14px_28px_rgba(79,35,71,0.2)] border border-[#f5e3ec] transition-transform duration-300 hover:-rotate-[2deg] hover:scale-[1.02] cursor-pointer text-left"
               >
@@ -639,6 +748,7 @@ export default function App() {
             accentBorder={palette.border}
             onSubmitRsvp={handleSubmitRsvp}
             onDeleteRsvp={handleDeleteRsvp}
+            onOpenAttendees={() => setAttendeesOpen(true)}
             isAdminMode={true}
             isSubmitting={isSubmittingRsvp}
             syncNotice={syncNotice}
@@ -690,30 +800,43 @@ export default function App() {
       </main>
 
       {/* Fixed spinning vinyl music disc toggle (bottom-left exact match from video) */}
-      <button
-        type="button"
-        data-testid="music-toggle"
-        onClick={toggleMusic}
-        aria-label={isMusicPlaying ? 'Tắt nhạc nền' : 'Bật nhạc nền kỷ yếu'}
-        aria-pressed={isMusicPlaying}
-        className="fixed bottom-4 left-4 sm:bottom-5 sm:left-5 z-40 h-12 w-12 rounded-full bg-[#1a1019] p-1 shadow-[0_6px_20px_rgba(40,14,35,0.42)] border-2 border-white/90 flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#56284c] transition-transform hover:scale-105"
-      >
-        <div
-          className={`relative h-full w-full rounded-full bg-[radial-gradient(circle,#f4a6c5_0%,#f4a6c5_24%,#332130_26%,#1a1019_58%,#3c2538_62%,#140b13_100%)] flex items-center justify-center ${
-            isMusicPlaying ? 'animate-vinyl-spin' : ''
-          }`}
+      <div className="fixed bottom-4 left-4 sm:bottom-5 sm:left-5 z-40 flex items-center gap-2">
+        <button
+          type="button"
+          data-testid="music-toggle"
+          onClick={toggleMusic}
+          aria-label={isMusicPlaying ? 'Tắt nhạc nền' : 'Bật nhạc nền kỷ yếu'}
+          aria-pressed={isMusicPlaying}
+          className="h-12 w-12 rounded-full bg-[#1a1019] p-1 shadow-[0_6px_20px_rgba(40,14,35,0.42)] border-2 border-white/90 flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#56284c] transition-transform hover:scale-105 shrink-0"
         >
-          {isMusicPlaying ? (
-            <Volume2 className="h-3.5 w-3.5 text-[#3a1935]" />
-          ) : (
-            <VolumeX className="h-3.5 w-3.5 text-[#3a1935]" />
-          )}
-        </div>
-      </button>
+          <div
+            className={`relative h-full w-full rounded-full bg-[radial-gradient(circle,#f4a6c5_0%,#f4a6c5_24%,#332130_26%,#1a1019_58%,#3c2538_62%,#140b13_100%)] flex items-center justify-center ${
+              isMusicPlaying ? 'animate-vinyl-spin' : ''
+            }`}
+          >
+            {isMusicPlaying ? (
+              <Volume2 className="h-3.5 w-3.5 text-[#3a1935]" />
+            ) : (
+              <VolumeX className="h-3.5 w-3.5 text-[#3a1935]" />
+            )}
+          </div>
+        </button>
+
+        {!isMusicPlaying && !userManuallyPaused && (
+          <button
+            type="button"
+            onClick={toggleMusic}
+            className="min-h-[34px] rounded-full bg-white/92 backdrop-blur-md px-3 text-xs font-semibold text-[#56284c] border border-[#e6c4d6] shadow-sm hover:bg-white cursor-pointer whitespace-nowrap"
+          >
+            Chạm bật nhạc ♪
+          </button>
+        )}
+      </div>
 
       {/* Modals & Drawers */}
       <EditorDrawer
         open={editorOpen}
+        initialTab={editorTab}
         config={config}
         isSaving={isSavingConfig}
         onClose={() => setEditorOpen(false)}
@@ -726,6 +849,14 @@ export default function App() {
         config={config}
         accentPrimary={palette.primary}
         onClose={() => setShareOpen(false)}
+      />
+
+      <AttendeesModal
+        open={attendeesOpen}
+        entries={rsvps}
+        accentPrimary={palette.primary}
+        onClose={() => setAttendeesOpen(false)}
+        onDeleteRsvp={handleDeleteRsvp}
       />
 
       <PhotoLightbox

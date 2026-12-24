@@ -221,7 +221,7 @@ export function encodeInvitationToToken(config: InvitationConfig): string {
       if (isShareableImageUrl(p.url)) item.u = p.url.trim();
       return item;
     }),
-    ta: config.themeAccent,
+    ta: 'plum',
   };
 
   if (config.eyebrow !== DEFAULT_INVITATION_CONFIG.eyebrow) payload.e = config.eyebrow;
@@ -237,6 +237,7 @@ export function encodeInvitationToToken(config: InvitationConfig): string {
 
 /**
  * Safely decodes a shared invitation token from URL hash (`#d=...`) or query (`?d=...`).
+ * Preserves shareable http(s)/relative image URLs while keeping default color (`plum`) locked.
  * Returns null if missing or invalid/corrupted.
  */
 export function decodeInvitationFromToken(
@@ -253,12 +254,6 @@ export function decodeInvitationFromToken(
 
     const str = (v: unknown, fallback: string, max: number) =>
       typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : fallback;
-
-    const allowedAccents: InvitationConfig['themeAccent'][] = ['plum', 'rose', 'lavender'];
-    const accent =
-      typeof parsed.ta === 'string' && allowedAccents.includes(parsed.ta as InvitationConfig['themeAccent'])
-        ? (parsed.ta as InvitationConfig['themeAccent'])
-        : base.themeAccent;
 
     const hostName = str(parsed.hn, base.hostName, 50);
     const phoneDisplay = str(parsed.pd, base.phoneDisplay, 25);
@@ -298,7 +293,7 @@ export function decodeInvitationFromToken(
       polaroidImageUrl:
         typeof parsed.pi === 'string' && isShareableImageUrl(parsed.pi) ? parsed.pi.trim() : '',
       filmPhotos,
-      themeAccent: accent,
+      themeAccent: 'plum',
     };
   } catch {
     return null;
@@ -367,6 +362,64 @@ export function formatShortVietnameseDate(isoDate: string): string {
   return `${day}/${month} · ${hour}:${min}`;
 }
 
+export function formatRelativeVietnameseTime(isoDate: string, nowMs: number = Date.now()): string {
+  const date = new Date(isoDate);
+  const ts = date.getTime();
+  if (Number.isNaN(ts)) return '';
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 60) return 'Vừa xong';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} phút trước`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `${diffHours} giờ trước`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 30) return `${diffDays} ngày trước`;
+  const diffMonths = Math.floor(diffDays / 30);
+  if (diffMonths < 12) return `${diffMonths} tháng trước`;
+  const diffYears = Math.floor(diffMonths / 12);
+  return `${diffYears} năm trước`;
+}
+
+export function buildInvitationSnapshot(config: InvitationConfig): NonNullable<RsvpEntry['invitationSnapshot']> {
+  return {
+    hostName: config.hostName,
+    classNameLabel: config.classNameLabel,
+    schoolName: config.schoolName,
+    addressText: config.addressText,
+    monthLabel: config.monthLabel,
+    dayNumber: config.dayNumber,
+    weekdayLabel: config.weekdayLabel,
+    timeLabel: config.timeLabel,
+    quote: config.quote,
+    phoneDisplay: config.phoneDisplay,
+    polaroidCaption: config.polaroidCaption,
+    ...(isShareableImageUrl(config.polaroidImageUrl)
+      ? { polaroidImageUrl: config.polaroidImageUrl.trim() }
+      : {}),
+  };
+}
+
+/**
+ * Keeps only the single newest RSVP entry for a given hashed IP / device key.
+ * Removes any previous submission matching `key` and prepends the latest entry.
+ */
+export function upsertRsvpByKey(
+  entries: RsvpEntry[],
+  nextEntry: RsvpEntry,
+  key?: string
+): { list: RsvpEntry[]; replaced: boolean } {
+  const cleanKey = (key || nextEntry.submitterKey || '').trim();
+  if (!cleanKey) {
+    return { list: [nextEntry, ...entries], replaced: false };
+  }
+  const filtered = entries.filter((item) => item.submitterKey !== cleanKey);
+  const replaced = filtered.length < entries.length;
+  return {
+    list: [{ ...nextEntry, submitterKey: cleanKey }, ...filtered],
+    replaced,
+  };
+}
+
 export function buildRsvpsCsv(entries: RsvpEntry[]): string {
   const escape = (val: string) => `"${val.replace(/"/g, '""')}"`;
   const header = ['Tên khách mời', 'Trạng thái', 'Lời chúc', 'Thời gian'].map(escape).join(',');
@@ -375,7 +428,7 @@ export function buildRsvpsCsv(entries: RsvpEntry[]): string {
       entry.guestName,
       entry.status === 'attending' ? 'Tham gia' : 'Bận rồi',
       entry.message,
-      formatShortVietnameseDate(entry.createdAt),
+      formatShortVietnameseDate(entry.updatedAt || entry.createdAt),
     ]
       .map(escape)
       .join(',')
