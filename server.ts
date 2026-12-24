@@ -15,7 +15,28 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const DATA_DIR = path.resolve(__dirname, 'data');
+const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 const STORE_PATH = path.join(DATA_DIR, 'yearbook.json');
+
+const ALLOWED_UPLOAD_MIME: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+};
+
+const SAFE_FILENAME_RE = /^[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/;
+
+function parseImageDataUrl(dataUrl: string): { mime: string; ext: string; buffer: Buffer } | null {
+  const match = /^data:(image\/[a-zA-Z0-9+.-]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(dataUrl.trim());
+  if (!match) return null;
+  const mime = match[1].toLowerCase();
+  const ext = ALLOWED_UPLOAD_MIME[mime];
+  if (!ext) return null;
+  const buffer = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+  if (buffer.length === 0 || buffer.length > 4 * 1024 * 1024) return null;
+  return { mime: mime === 'image/jpg' ? 'image/jpeg' : mime, ext, buffer };
+}
 
 interface StoreData {
   invitation: InvitationConfig;
@@ -82,6 +103,85 @@ async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
 
   app.use(express.json({ limit: '8mb' }));
+
+  // Upload photo and return a short shareable URL (uses Vercel Blob / ImgBB if configured, else local disk)
+  app.post('/api/upload', async (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const rawDataUrl = typeof body.dataUrl === 'string' ? body.dataUrl : '';
+    const parsed = parseImageDataUrl(rawDataUrl);
+    if (!parsed) {
+      res.status(400).json({ error: 'Ảnh không hợp lệ hoặc vượt quá 4MB (hỗ trợ JPG, PNG, WebP).' });
+      return;
+    }
+
+    const blobToken = process.env.BLOB_READ_WRITE_TOKEN;
+    if (blobToken) {
+      try {
+        const filename = `yearbook-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${parsed.ext}`;
+        const uploadRes = await fetch(`https://blob.vercel-storage.com/${filename}`, {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${blobToken}`,
+            'x-api-version': '7',
+            'x-content-type': parsed.mime,
+            'x-add-random-suffix': '1',
+          },
+          body: new Uint8Array(parsed.buffer),
+        });
+        const data = (await uploadRes.json()) as { url?: string };
+        if (uploadRes.ok && data.url?.startsWith('https://')) {
+          res.json({ url: data.url, provider: 'vercel-blob' });
+          return;
+        }
+      } catch (err) {
+        console.error('Vercel Blob upload failed:', err);
+      }
+    }
+
+    const imgbbKey = process.env.IMGBB_API_KEY;
+    if (imgbbKey) {
+      try {
+        const form = new URLSearchParams();
+        form.append('image', parsed.buffer.toString('base64'));
+        const uploadRes = await fetch(`https://api.imgbb.com/1/upload?key=${encodeURIComponent(imgbbKey)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: form.toString(),
+        });
+        const data = (await uploadRes.json()) as { success?: boolean; data?: { url?: string } };
+        if (uploadRes.ok && data.success && data.data?.url) {
+          res.json({ url: data.data.url, provider: 'imgbb' });
+          return;
+        }
+      } catch (err) {
+        console.error('ImgBB upload failed:', err);
+      }
+    }
+
+    // Local disk storage for AI Studio dev/running server
+    if (!fs.existsSync(UPLOADS_DIR)) {
+      fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+    }
+    const filename = `photo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${parsed.ext}`;
+    fs.writeFileSync(path.join(UPLOADS_DIR, filename), parsed.buffer);
+    res.json({ url: `/api/uploads/${filename}`, provider: 'local' });
+  });
+
+  // Serve uploaded photos safely (prevent path traversal)
+  app.get('/api/uploads/:filename', (req, res) => {
+    const filename = path.basename(req.params.filename || '');
+    if (!SAFE_FILENAME_RE.test(filename)) {
+      res.status(400).json({ error: 'Invalid filename' });
+      return;
+    }
+    const filePath = path.join(UPLOADS_DIR, filename);
+    if (!fs.existsSync(filePath)) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.sendFile(filePath);
+  });
 
   // Load current yearbook invitation & guestbook
   app.get('/api/state', (_req, res) => {

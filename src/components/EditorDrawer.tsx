@@ -50,27 +50,66 @@ export function EditorDrawer({
   const [tab, setTab] = useState<'info' | 'photos' | 'theme'>('info');
   const [draft, setDraft] = useState<InvitationConfig>(config);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadNotice, setUploadNotice] = useState<string | null>(null);
+  const [uploadingSlot, setUploadingSlot] = useState<string | null>(null);
   const [savedToast, setSavedToast] = useState(false);
   const prevOpenRef = useRef(false);
 
   if (open && !prevOpenRef.current) {
     setDraft(config);
     setUploadError(null);
+    setUploadNotice(null);
+    setUploadingSlot(null);
     setSavedToast(false);
   }
   prevOpenRef.current = open;
 
   if (!open) return null;
 
+  async function uploadPhotoToServer(dataUrl: string): Promise<{ url: string; shared: boolean; needsStorage?: boolean }> {
+    try {
+      const res = await fetch('/api/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dataUrl }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { url?: string };
+        if (data.url) {
+          return { url: data.url, shared: true };
+        }
+      }
+      if (res.status === 503) {
+        return { url: dataUrl, shared: false, needsStorage: true };
+      }
+    } catch {
+      // Fallback to local data URL preview if offline
+    }
+    return { url: dataUrl, shared: false };
+  }
+
   async function handlePolaroidUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadError(null);
+    setUploadNotice(null);
+    setUploadingSlot('polaroid');
     try {
       const dataUrl = await resizeImageToDataUrl(file, 840, 0.84);
-      setDraft((prev) => ({ ...prev, polaroidImageUrl: dataUrl }));
+      const uploaded = await uploadPhotoToServer(dataUrl);
+      setDraft((prev) => ({ ...prev, polaroidImageUrl: uploaded.url }));
+      if (uploaded.shared) {
+        setUploadNotice('Đã tải ảnh lên thành công! Bấm "Lưu thiệp" rồi gửi link là bạn bè cũng thấy ảnh này.');
+      } else if (uploaded.needsStorage) {
+        setUploadError('Để lưu ảnh cho mọi người cùng xem trên Vercel, hãy bật Storage → Blob (miễn phí) trong trang Vercel rồi Redeploy — hoặc dán link ảnh https://... bên dưới.');
+      } else {
+        setUploadError('Ảnh đang lưu tạm trên máy này vì chưa kết nối được kho lưu ảnh online.');
+      }
     } catch {
       setUploadError('Không đọc được ảnh này, bạn thử chọn tệp JPG hoặc PNG nhé.');
+    } finally {
+      setUploadingSlot(null);
+      e.target.value = '';
     }
   }
 
@@ -78,14 +117,27 @@ export function EditorDrawer({
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadError(null);
+    setUploadNotice(null);
+    setUploadingSlot(`film-${index}`);
     try {
       const dataUrl = await resizeImageToDataUrl(file, 640, 0.8);
+      const uploaded = await uploadPhotoToServer(dataUrl);
       setDraft((prev) => {
-        const nextPhotos = prev.filmPhotos.map((p, i) => (i === index ? { ...p, url: dataUrl } : p));
+        const nextPhotos = prev.filmPhotos.map((p, i) => (i === index ? { ...p, url: uploaded.url } : p));
         return { ...prev, filmPhotos: nextPhotos };
       });
+      if (uploaded.shared) {
+        setUploadNotice('Đã tải ảnh lên thành công! Bấm "Lưu thiệp" rồi gửi link là bạn bè cũng thấy ảnh này.');
+      } else if (uploaded.needsStorage) {
+        setUploadError('Để lưu ảnh cho mọi người cùng xem trên Vercel, hãy bật Storage → Blob (miễn phí) trong trang Vercel rồi Redeploy — hoặc dán link ảnh https://... bên dưới.');
+      } else {
+        setUploadError('Ảnh đang lưu tạm trên máy này vì chưa kết nối được kho lưu ảnh online.');
+      }
     } catch {
       setUploadError('Không đọc được ảnh này, bạn thử chọn tệp JPG hoặc PNG nhé.');
+    } finally {
+      setUploadingSlot(null);
+      e.target.value = '';
     }
   }
 
@@ -296,6 +348,12 @@ export function EditorDrawer({
 
           {tab === 'photos' && (
             <div className="space-y-4">
+              {uploadNotice && (
+                <p role="status" className="rounded-lg bg-[#e9f7ef] border border-[#b9e2ca] px-3 py-2 text-xs font-medium text-[#1e6a40]">
+                  {uploadNotice}
+                </p>
+              )}
+
               {uploadError && (
                 <p role="alert" className="rounded-lg bg-[#fdebf2] px-3 py-2 text-xs font-medium text-[#b52a53]">
                   {uploadError}
@@ -315,8 +373,14 @@ export function EditorDrawer({
                   <div className="flex-1 space-y-1.5">
                     <label className="inline-flex items-center gap-1.5 min-h-[38px] rounded-lg bg-[#f6e8f1] px-3 text-xs font-semibold text-[#4a2243] hover:bg-[#edd4e4] cursor-pointer">
                       <Upload className="h-3.5 w-3.5" />
-                      <span>Tải ảnh lên</span>
-                      <input type="file" accept="image/*" onChange={handlePolaroidUpload} className="sr-only" />
+                      <span>{uploadingSlot === 'polaroid' ? 'Đang tải lên...' : 'Tải ảnh lên'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={uploadingSlot !== null}
+                        onChange={(e) => void handlePolaroidUpload(e)}
+                        className="sr-only"
+                      />
                     </label>
                     {draft.polaroidImageUrl && (
                       <button
@@ -376,10 +440,11 @@ export function EditorDrawer({
                         <div className="flex items-center gap-3">
                           <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5a2a51] hover:underline cursor-pointer">
                             <Upload className="h-3 w-3" />
-                            <span>Đổi ảnh</span>
+                            <span>{uploadingSlot === `film-${index}` ? 'Đang tải...' : 'Đổi ảnh'}</span>
                             <input
                               type="file"
                               accept="image/*"
+                              disabled={uploadingSlot !== null}
                               onChange={(e) => void handleFilmUpload(index, e)}
                               className="sr-only"
                             />
