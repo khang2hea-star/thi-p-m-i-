@@ -1,0 +1,218 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Playfair Display", Georgia, serif;
+  --font-script: "Dancing Script", cursive;
+  --font-sans: "Be Vietnam Pro", system-ui, -apple-system, sans-serif;
+  --color-plum-900: #3a1935;
+  --color-plum-800: #4f2347;
+  --color-plum-700: #66315c;
+  --color-plum-600: #7f4071;
+  --color-blush-50: #fff8fb;
+  --color-blush-100: #fdeef4;
+  --color-blush-200: #fbdce8;
+  --color-blush-300: #f7c2d7;
+  --color-blush-400: #ee97ba;
+}
+
+:root {
+  color-scheme: light;
+}
+
+html {
+  scroll-behavior: smooth;
+  font-family: var(--font-sans);
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-script {
+  font-family: var(--font-script);
+}
+
+.font-body {
+  font-family: var(--font-sans);
+}
+
+/* Soft pastel paper canvas with subtle watercolor pink wash */
+.invitation-backdrop {
+  background-color: #fdf2f7;
+  background-image:
+    radial-gradient(circle at 12% 16%, rgba(255, 210, 229, 0.72) 0%, transparent 40%),
+    radial-gradient(circle at 88% 12%, rgba(246, 200, 225, 0.6) 0%, transparent 36%),
+    radial-gradient(circle at 18% 54%, rgba(255, 226, 238, 0.78) 0%, transparent 42%),
+    radial-gradient(circle at 85% 60%, rgba(245, 202, 224, 0.65) 0%, transparent 40%),
+    radial-gradient(circle at 50% 92%, rgba(252, 204, 226, 0.75) 0%, transparent 48%),
+    linear-gradient(180deg, #fff5f9 0%, #fce8f1 42%, #fdeef5 74%, #f8d8e7 100%);
+}
+
+/* White comic outline around display heading like the reference video */
+.title-sticker {
+  color: #4d2246;
+  text-shadow:
+    -2px -2px 0 #ffffff,
+     2px -2px 0 #ffffff,
+    -2px  2px 0 #ffffff,
+     2px  2px 0 #ffffff,
+     0px -2px 0 #ffffff,
+     0px  2px 0 #ffffff,
+    -2px  0px 0 #ffffff,
+     2px  0px 0 #ffffff,
+     0px  5px 14px rgba(102, 49, 92, 0.18);
+}
+
+.title-sticker-sm {
+  color: #5b2952;
+  text-shadow:
+    -1.5px -1.5px 0 #ffffff,
+     1.5px -1.5px 0 #ffffff,
+    -1.5px  1.5px 0 #ffffff,
+     1.5px  1.5px 0 #ffffff,
+     0px  3px 10px rgba(102, 49, 92, 0.14);
+}
+
+/* Torn plum paper tape banner */
+.torn-paper-banner {
+  position: relative;
+  background-color: #56284c;
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 0),
+    radial-gradient(rgba(30, 10, 28, 0.18) 1px, transparent 0),
+    linear-gradient(135deg, #64305a 0%, #4e2245 55%, #5c2a51 100%);
+  background-size: 14px 14px, 9px 9px, 100% 100%;
+  background-position: 0 0, 4px 5px, 0 0;
+  clip-path: polygon(
+    1.5% 4%, 7% 0%, 14% 3%, 23% 0.5%, 35% 2.5%, 48% 0%, 62% 2%, 75% 0%, 88% 3%, 97% 1%, 99.5% 6%,
+    98.5% 25%, 100% 48%, 98% 72%, 99.5% 93%,
+    94% 98%, 85% 95%, 72% 99%, 58% 96%, 43% 99.5%, 29% 96%, 16% 99%, 6% 96%, 1% 98%,
+    0% 78%, 1.8% 55%, 0.4% 30%
+  );
+  box-shadow: 0 8px 18px rgba(79, 35, 71, 0.22);
+}
+
+/* 35mm Film strip sprocket holes */
+.film-strip-body {
+  background: linear-gradient(180deg, #1b111a 0%, #110a10 50%, #1b111a 100%);
+  box-shadow:
+    0 18px 34px rgba(58, 25, 53, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.sprocket-row {
+  background-image: repeating-linear-gradient(
+    90deg,
+    transparent 0px,
+    transparent 10px,
+    #fff7fb 10px,
+    #fff7fb 24px,
+    transparent 24px,
+    transparent 34px
+  );
+  height: 11px;
+  border-radius: 2px;
+  opacity: 0.92;
+}
+
+/* Smooth compositor-only animations */
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(var(--sticker-rot, 0deg));
+  }
+  50% {
+    transform: translate3d(0, -10px, 0) rotate(calc(var(--sticker-rot, 0deg) + 3deg));
+  }
+}
+
+@keyframes floatSway {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(var(--sticker-rot, 0deg));
+  }
+  50% {
+    transform: translate3d(6px, -6px, 0) rotate(calc(var(--sticker-rot, 0deg) - 4deg));
+  }
+}
+
+@keyframes heartDrift {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.92);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.78;
+  }
+  82% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(var(--drift-x, 14px), -95px, 0) scale(1.1);
+    opacity: 0;
+  }
+}
+
+@keyframes vinylSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes confettiPop {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.5) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(var(--cx, 0px), var(--cy, -120px), 0) scale(1.15) rotate(var(--crot, 180deg));
+    opacity: 0;
+  }
+}
+
+@keyframes sheetSlideIn {
+  from {
+    transform: translate3d(0, 24px, 0);
+    opacity: 0;
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+.animate-float-slow {
+  animation: floatSlow 4.8s ease-in-out infinite;
+}
+
+.animate-float-sway {
+  animation: floatSway 5.6s ease-in-out infinite;
+}
+
+.animate-heart-drift {
+  animation: heartDrift 6.4s ease-in-out infinite;
+}
+
+.animate-vinyl-spin {
+  animation: vinylSpin 7s linear infinite;
+}
+
+.animate-confetti-pop {
+  animation: confettiPop 1.1s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-sheet-in {
+  animation: sheetSlideIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float-slow,
+  .animate-float-sway,
+  .animate-heart-drift,
+  .animate-vinyl-spin,
+  .animate-confetti-pop,
+  .animate-sheet-in {
+    animation: none !important;
+  }
+}

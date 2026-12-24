@@ -1,0 +1,136 @@
+import { useState } from 'react';
+import { X, Copy, Check } from 'lucide-react';
+import type { InvitationConfig } from '../types/invitation';
+import { buildPersonalizedInviteUrl } from '../utils/invitation';
+import { PolaroidDefaultIllustration } from './YearbookIllustrations';
+
+interface ShareModalProps {
+  open: boolean;
+  config: InvitationConfig;
+  accentPrimary: string;
+  onClose: () => void;
+}
+
+export function ShareModal({ open, config, accentPrimary, onClose }: ShareModalProps) {
+  const [friendName, setFriendName] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  if (!open) return null;
+
+  const baseUrl = typeof window !== 'undefined' ? window.location.origin + window.location.pathname : '';
+  const shareUrl = buildPersonalizedInviteUrl(baseUrl, friendName);
+
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2400);
+    } catch {
+      const input = document.getElementById('generated-share-url') as HTMLInputElement | null;
+      input?.select();
+      document.execCommand?.('copy');
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2400);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#2b1026]/45 backdrop-blur-[2px] p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="share-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="w-full max-w-[420px] rounded-2xl bg-[#fff8fb] p-5 shadow-2xl border border-[#ebd1df] animate-sheet-in">
+        <div className="flex items-center justify-between mb-4">
+          <h2 id="share-modal-title" className="font-display text-xl font-bold text-[#4a2243]">
+            Tạo Link Mời Bạn Bè
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Đóng cửa sổ chia sẻ"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-[#6f3d64] hover:bg-[#f7e2ec] cursor-pointer"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Live Messenger-style share card preview matching the opening frame of the video */}
+        <div className="mb-4 overflow-hidden rounded-xl border border-[#e6cad9] bg-white shadow-sm">
+          <div className="h-36 w-full overflow-hidden bg-[#fdeef4]">
+            {config.polaroidImageUrl ? (
+              <img
+                src={config.polaroidImageUrl}
+                alt="Xem trước thẻ chia sẻ"
+                className="h-full w-full object-cover object-top"
+              />
+            ) : (
+              <div className="h-full w-full scale-110">
+                <PolaroidDefaultIllustration name={config.hostName} />
+              </div>
+            )}
+          </div>
+          <div className="px-3.5 py-2.5 bg-[#f2f4f7]">
+            <p className="text-[11px] text-[#647084] truncate">
+              {shareUrl.replace(/^https?:\/\//, '')}
+            </p>
+            <p className="text-sm font-semibold text-[#1f2937] leading-snug mt-0.5">
+              Thư Mời Tham Dự Chụp Hình Kỷ Yếu
+            </p>
+            <p className="text-xs text-[#4b5563] mt-0.5">
+              {friendName.trim()
+                ? `Thân mời ${friendName.trim()} đến dự cùng ${config.hostName}!`
+                : `Trân trọng kính mời bạn đến dự cùng ${config.hostName}.`}
+            </p>
+          </div>
+        </div>
+
+        <label htmlFor="share-friend-name" className="block text-xs font-semibold text-[#5a2a51] mb-1.5">
+          Tên bạn bè được mời (tự điền vào “Thân Mời” & form RSVP)
+        </label>
+        <input
+          id="share-friend-name"
+          type="text"
+          maxLength={60}
+          value={friendName}
+          onChange={(e) => setFriendName(e.target.value)}
+          placeholder="Ví dụ: Ngọc Hân, Bảo Châu..."
+          className="w-full min-h-[44px] rounded-lg border border-[#e3c3d4] bg-white px-3.5 text-sm text-[#3a1935] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8f4c7e]/45 mb-3"
+        />
+
+        <div className="flex items-stretch gap-2">
+          <input
+            id="generated-share-url"
+            type="text"
+            readOnly
+            value={shareUrl}
+            aria-label="Đường dẫn lời mời đã tạo"
+            className="min-w-0 flex-1 rounded-lg border border-[#e6cad9] bg-[#faf0f5] px-3 text-xs text-[#552d4e] font-mono"
+          />
+          <button
+            type="button"
+            onClick={() => void handleCopy()}
+            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg px-4 text-sm font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
+            style={{ backgroundColor: accentPrimary }}
+          >
+            {copied ? (
+              <>
+                <Check className="h-4 w-4" />
+                <span>Đã chép</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-4 w-4" />
+                <span>Chép link</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

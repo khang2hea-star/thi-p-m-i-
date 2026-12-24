@@ -1,0 +1,6 @@
+{
+  "name": "Thiệp Mời Kỷ Yếu Cuối Cấp 2",
+  "description": "Trang thiệp mời chụp hình kỷ yếu cuối cấp 2 (THCS) phong cách scrapbook hồng pastel dễ thương kèm cuộn phim 35mm, nhạc nền, bản đồ, xác nhận tham dự RSVP và sổ lưu bút.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
