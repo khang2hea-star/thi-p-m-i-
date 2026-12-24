@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { X, Copy, Check } from 'lucide-react';
+import { X, Copy, Check, AlertCircle } from 'lucide-react';
 import type { InvitationConfig } from '../types/invitation';
-import { buildPersonalizedInviteUrl } from '../utils/invitation';
+import { buildPersonalizedInviteUrl, hasLocalUploadedPhotos } from '../utils/invitation';
 import { PolaroidDefaultIllustration } from './YearbookIllustrations';
 
 interface ShareModalProps {
@@ -18,7 +18,8 @@ export function ShareModal({ open, config, accentPrimary, onClose }: ShareModalP
   if (!open) return null;
 
   const baseUrl = typeof window !== 'undefined' ? window.location.origin + window.location.pathname : '';
-  const shareUrl = buildPersonalizedInviteUrl(baseUrl, friendName);
+  const shareUrl = buildPersonalizedInviteUrl(baseUrl, friendName, config);
+  const usingLocalFiles = hasLocalUploadedPhotos(config);
 
   async function handleCopy() {
     try {
@@ -60,7 +61,7 @@ export function ShareModal({ open, config, accentPrimary, onClose }: ShareModalP
         </div>
 
         {/* Live Messenger-style share card preview matching the opening frame of the video */}
-        <div className="mb-4 overflow-hidden rounded-xl border border-[#e6cad9] bg-white shadow-sm">
+        <div className="mb-3.5 overflow-hidden rounded-xl border border-[#e6cad9] bg-white shadow-sm">
           <div className="h-36 w-full overflow-hidden bg-[#fdeef4]">
             {config.polaroidImageUrl ? (
               <img
@@ -76,7 +77,7 @@ export function ShareModal({ open, config, accentPrimary, onClose }: ShareModalP
           </div>
           <div className="px-3.5 py-2.5 bg-[#f2f4f7]">
             <p className="text-[11px] text-[#647084] truncate">
-              {shareUrl.replace(/^https?:\/\//, '')}
+              {baseUrl.replace(/^https?:\/\//, '')}
             </p>
             <p className="text-sm font-semibold text-[#1f2937] leading-snug mt-0.5">
               Thư Mời Tham Dự Chụp Hình Kỷ Yếu
@@ -88,6 +89,23 @@ export function ShareModal({ open, config, accentPrimary, onClose }: ShareModalP
             </p>
           </div>
         </div>
+
+        {/* Synced status note */}
+        <p className="mb-2.5 flex items-start gap-1.5 text-xs text-[#4f2d49]">
+          <Check className="h-3.5 w-3.5 text-[#b63c71] shrink-0 mt-0.5" />
+          <span>
+            Link dưới đây đã <strong>gói sẵn toàn bộ nội dung bạn đã sửa</strong> (tên, lớp, trường, ngày giờ, địa chỉ, SĐT, lời nhắn & màu sắc) — gửi sang máy khác sẽ giữ nguyên!
+          </span>
+        </p>
+
+        {usingLocalFiles && (
+          <div className="mb-3 flex items-start gap-2 rounded-lg bg-[#fff3e8] border border-[#f2cda9] px-3 py-2 text-[11px] leading-snug text-[#7a4218]">
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-[#c76a22]" />
+            <span>
+              Ảnh bạn tải trực tiếp từ máy chỉ hiện trên thiết bị này. Để bạn bè cũng thấy ảnh thật, hãy dán <strong>link ảnh (`https://...`)</strong> trong mục <strong>Chỉnh sửa → Hình ảnh</strong> (hoặc gửi ảnh cho AI gắn sẵn vào web nhé).
+            </span>
+          </div>
+        )}
 
         <label htmlFor="share-friend-name" className="block text-xs font-semibold text-[#5a2a51] mb-1.5">
           Tên bạn bè được mời (tự điền vào “Thân Mời” & form RSVP)

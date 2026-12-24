@@ -1,12 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_INVITATION_CONFIG,
   buildGoogleMapsEmbedUrl,
   buildGoogleMapsSearchUrl,
   buildPersonalizedInviteUrl,
   buildRsvpsCsv,
   computeRsvpStats,
+  decodeInvitationFromToken,
+  extractInvitationTokenFromLocation,
   filterRsvps,
+  hasLocalUploadedPhotos,
   parseGuestNameFromSearch,
   sanitizePhoneHref,
   validateRsvpInput,
@@ -51,6 +55,50 @@ test('personalized invite URL builds and parses Vietnamese names cleanly', () =>
   const parsed = parseGuestNameFromSearch(url.slice(url.indexOf('?')));
   assert.equal(parsed, 'Ngọc Hân');
   assert.equal(buildPersonalizedInviteUrl('https://example.com/', '   '), 'https://example.com/');
+});
+
+test('encode and decode invitation config preserves Vietnamese text and excludes local data images', () => {
+  const custom = {
+    ...DEFAULT_INVITATION_CONFIG,
+    hostName: 'Gia Khang',
+    classNameLabel: 'Lớp 9A3',
+    schoolName: 'Trường THCS Nguyễn Du',
+    addressText: '123 Lê Lợi, Quận 1, TP.HCM',
+    mapQuery: 'Trường THCS Nguyễn Du Quận 1',
+    monthLabel: 'Tháng 06',
+    dayNumber: '15',
+    weekdayLabel: 'Thứ Hai',
+    timeLabel: '8 : 30 AM',
+    quote: 'Hẹn gặp lại nhau ở buổi chụp kỷ yếu cuối cấp nhé!',
+    phoneDisplay: '0987 654 321',
+    phoneHref: '0987654321',
+    callButtonLabel: 'Gọi Cho Gia Khang',
+    polaroidCaption: 'Gia Khang',
+    polaroidImageUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+    themeAccent: 'rose' as const,
+  };
+
+  assert.equal(hasLocalUploadedPhotos(custom), true);
+
+  const shareUrl = buildPersonalizedInviteUrl('https://demo.vercel.app/', 'Bảo Trâm', custom);
+  const hash = shareUrl.slice(shareUrl.indexOf('#'));
+  const search = shareUrl.slice(shareUrl.indexOf('?'), shareUrl.indexOf('#'));
+  const token = extractInvitationTokenFromLocation(search, hash);
+  const decoded = decodeInvitationFromToken(token);
+
+  assert.ok(decoded);
+  assert.equal(decoded.hostName, 'Gia Khang');
+  assert.equal(decoded.classNameLabel, 'Lớp 9A3');
+  assert.equal(decoded.schoolName, 'Trường THCS Nguyễn Du');
+  assert.equal(decoded.dayNumber, '15');
+  assert.equal(decoded.themeAccent, 'rose');
+  assert.equal(decoded.polaroidImageUrl, '');
+  assert.equal(parseGuestNameFromSearch(search), 'Bảo Trâm');
+});
+
+test('decodeInvitationFromToken handles corrupted token safely', () => {
+  assert.equal(decodeInvitationFromToken('not-valid-base64!!!'), null);
+  assert.equal(decodeInvitationFromToken(''), null);
 });
 
 test('maps URLs and phone sanitizer encode safely', () => {

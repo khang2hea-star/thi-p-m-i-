@@ -302,8 +302,8 @@ export function EditorDrawer({
                 </p>
               )}
 
-              <div className="rounded-xl bg-white p-3.5 border border-[#edd5e2]">
-                <p className="text-xs font-semibold text-[#5a2a51] mb-2">Ảnh Polaroid chính</p>
+              <div className="rounded-xl bg-white p-3.5 border border-[#edd5e2] space-y-2.5">
+                <p className="text-xs font-semibold text-[#5a2a51]">Ảnh Polaroid chính</p>
                 <div className="flex items-center gap-3">
                   <div className="h-16 w-14 rounded bg-[#fdeef4] border border-[#e3c3d4] overflow-hidden shrink-0 flex items-center justify-center text-[11px] text-[#8f5e80]">
                     {draft.polaroidImageUrl ? (
@@ -329,6 +329,19 @@ export function EditorDrawer({
                     )}
                   </div>
                 </div>
+                <div>
+                  <label htmlFor="ed-polaroid-url" className="block text-[11px] font-medium text-[#6f3f64] mb-1">
+                    Hoặc dán link ảnh (`https://...`) để bạn bè mở link cũng thấy:
+                  </label>
+                  <input
+                    id="ed-polaroid-url"
+                    type="url"
+                    value={draft.polaroidImageUrl.startsWith('data:') ? '' : draft.polaroidImageUrl}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, polaroidImageUrl: e.target.value }))}
+                    placeholder="https://i.imgur.com/..."
+                    className="w-full min-h-[36px] rounded-lg border border-[#e3c3d4] bg-[#fffafd] px-2.5 text-xs text-[#3a1935]"
+                  />
+                </div>
               </div>
 
               <div className="space-y-2.5">
@@ -336,56 +349,72 @@ export function EditorDrawer({
                 {draft.filmPhotos.map((photo, index) => (
                   <div
                     key={photo.id}
-                    className="flex items-center gap-3 rounded-xl bg-white p-3 border border-[#edd5e2]"
+                    className="rounded-xl bg-white p-3 border border-[#edd5e2] space-y-2"
                   >
-                    <div className="h-12 w-16 rounded bg-[#2a1d28] overflow-hidden shrink-0 flex items-center justify-center text-[10px] text-white/80">
-                      {photo.url ? (
-                        <img src={photo.url} alt={photo.caption} className="h-full w-full object-cover" />
-                      ) : (
-                        `Khung ${index + 1}`
-                      )}
-                    </div>
-                    <div className="flex-1 min-w-0 space-y-1.5">
-                      <input
-                        type="text"
-                        value={photo.caption}
-                        aria-label={`Chú thích ảnh ${index + 1}`}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setDraft((prev) => ({
-                            ...prev,
-                            filmPhotos: prev.filmPhotos.map((p, i) => (i === index ? { ...p, caption: val } : p)),
-                          }));
-                        }}
-                        className="w-full rounded border border-[#e6cad9] px-2 py-1 text-xs text-[#3a1935]"
-                      />
-                      <div className="flex items-center gap-3">
-                        <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5a2a51] hover:underline cursor-pointer">
-                          <Upload className="h-3 w-3" />
-                          <span>Đổi ảnh</span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            onChange={(e) => void handleFilmUpload(index, e)}
-                            className="sr-only"
-                          />
-                        </label>
-                        {photo.url && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setDraft((prev) => ({
-                                ...prev,
-                                filmPhotos: prev.filmPhotos.map((p, i) => (i === index ? { ...p, url: '' } : p)),
-                              }))
-                            }
-                            className="text-[11px] text-[#8c527a] hover:underline cursor-pointer"
-                          >
-                            Gỡ
-                          </button>
+                    <div className="flex items-center gap-3">
+                      <div className="h-12 w-16 rounded bg-[#2a1d28] overflow-hidden shrink-0 flex items-center justify-center text-[10px] text-white/80">
+                        {photo.url ? (
+                          <img src={photo.url} alt={photo.caption} className="h-full w-full object-cover" />
+                        ) : (
+                          `Khung ${index + 1}`
                         )}
                       </div>
+                      <div className="flex-1 min-w-0 space-y-1.5">
+                        <input
+                          type="text"
+                          value={photo.caption}
+                          aria-label={`Chú thích ảnh ${index + 1}`}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setDraft((prev) => ({
+                              ...prev,
+                              filmPhotos: prev.filmPhotos.map((p, i) => (i === index ? { ...p, caption: val } : p)),
+                            }));
+                          }}
+                          className="w-full rounded border border-[#e6cad9] px-2 py-1 text-xs text-[#3a1935]"
+                        />
+                        <div className="flex items-center gap-3">
+                          <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5a2a51] hover:underline cursor-pointer">
+                            <Upload className="h-3 w-3" />
+                            <span>Đổi ảnh</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => void handleFilmUpload(index, e)}
+                              className="sr-only"
+                            />
+                          </label>
+                          {photo.url && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraft((prev) => ({
+                                  ...prev,
+                                  filmPhotos: prev.filmPhotos.map((p, i) => (i === index ? { ...p, url: '' } : p)),
+                                }))
+                              }
+                              className="text-[11px] text-[#8c527a] hover:underline cursor-pointer"
+                            >
+                              Gỡ
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     </div>
+                    <input
+                      type="url"
+                      aria-label={`Link ảnh khung ${index + 1}`}
+                      value={photo.url.startsWith('data:') ? '' : photo.url}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDraft((prev) => ({
+                          ...prev,
+                          filmPhotos: prev.filmPhotos.map((p, i) => (i === index ? { ...p, url: val } : p)),
+                        }));
+                      }}
+                      placeholder="Hoặc dán link ảnh https://..."
+                      className="w-full min-h-[32px] rounded border border-[#e6cad9] bg-[#fffafd] px-2 text-[11px] text-[#3a1935]"
+                    />
                   </div>
                 ))}
               </div>

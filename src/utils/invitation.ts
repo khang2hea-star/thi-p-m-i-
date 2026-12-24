@@ -143,19 +143,204 @@ export function filterRsvps(
   return entries.filter((entry) => entry.status === filter);
 }
 
+export function isShareableImageUrl(url: string): boolean {
+  const trimmed = url.trim();
+  return (
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    (trimmed.startsWith('/') && !trimmed.startsWith('//'))
+  );
+}
+
+interface CompactInvitationPayload {
+  v: 1;
+  e?: string;
+  t1?: string;
+  t2?: string;
+  es?: string;
+  hn: string;
+  cn: string;
+  sn: string;
+  ad: string;
+  mq: string;
+  ml: string;
+  dn: string;
+  wl: string;
+  tl: string;
+  q: string;
+  pd: string;
+  cl: string;
+  pc: string;
+  pi?: string;
+  fp: Array<{ c: string; u?: string }>;
+  ta: InvitationConfig['themeAccent'];
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function base64UrlToBytes(token: string): Uint8Array {
+  const padded = token.replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (padded.length % 4)) % 4;
+  const binary = atob(padded + '='.repeat(padLen));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+/**
+ * Encodes all text, date, school, address, phone, theme, captions, and shareable http(s) image URLs
+ * into a compact UTF-8 Base64URL token so shared links work across all devices even on static Vercel hosting.
+ * Giant local `data:image/` blobs are excluded so Messenger/Zalo never truncate the URL.
+ */
+export function encodeInvitationToToken(config: InvitationConfig): string {
+  const payload: CompactInvitationPayload = {
+    v: 1,
+    hn: config.hostName,
+    cn: config.classNameLabel,
+    sn: config.schoolName,
+    ad: config.addressText,
+    mq: config.mapQuery,
+    ml: config.monthLabel,
+    dn: config.dayNumber,
+    wl: config.weekdayLabel,
+    tl: config.timeLabel,
+    q: config.quote,
+    pd: config.phoneDisplay,
+    cl: config.callButtonLabel,
+    pc: config.polaroidCaption,
+    fp: config.filmPhotos.map((p) => {
+      const item: { c: string; u?: string } = { c: p.caption };
+      if (isShareableImageUrl(p.url)) item.u = p.url.trim();
+      return item;
+    }),
+    ta: config.themeAccent,
+  };
+
+  if (config.eyebrow !== DEFAULT_INVITATION_CONFIG.eyebrow) payload.e = config.eyebrow;
+  if (config.titleLine1 !== DEFAULT_INVITATION_CONFIG.titleLine1) payload.t1 = config.titleLine1;
+  if (config.titleLine2 !== DEFAULT_INVITATION_CONFIG.titleLine2) payload.t2 = config.titleLine2;
+  if (config.englishSubtitle !== DEFAULT_INVITATION_CONFIG.englishSubtitle) payload.es = config.englishSubtitle;
+  if (isShareableImageUrl(config.polaroidImageUrl)) payload.pi = config.polaroidImageUrl.trim();
+
+  const json = JSON.stringify(payload);
+  const bytes = new TextEncoder().encode(json);
+  return bytesToBase64Url(bytes);
+}
+
+/**
+ * Safely decodes a shared invitation token from URL hash (`#d=...`) or query (`?d=...`).
+ * Returns null if missing or invalid/corrupted.
+ */
+export function decodeInvitationFromToken(
+  token: string,
+  base: InvitationConfig = DEFAULT_INVITATION_CONFIG
+): InvitationConfig | null {
+  try {
+    const clean = token.trim();
+    if (!clean || clean.length > 16000) return null;
+    const bytes = base64UrlToBytes(clean);
+    const json = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+    const parsed = JSON.parse(json) as Partial<CompactInvitationPayload>;
+    if (!parsed || typeof parsed !== 'object' || parsed.v !== 1) return null;
+
+    const str = (v: unknown, fallback: string, max: number) =>
+      typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : fallback;
+
+    const allowedAccents: InvitationConfig['themeAccent'][] = ['plum', 'rose', 'lavender'];
+    const accent =
+      typeof parsed.ta === 'string' && allowedAccents.includes(parsed.ta as InvitationConfig['themeAccent'])
+        ? (parsed.ta as InvitationConfig['themeAccent'])
+        : base.themeAccent;
+
+    const hostName = str(parsed.hn, base.hostName, 50);
+    const phoneDisplay = str(parsed.pd, base.phoneDisplay, 25);
+
+    const filmPhotos = base.filmPhotos.map((defaultPhoto, idx) => {
+      const incoming = Array.isArray(parsed.fp) ? parsed.fp[idx] : undefined;
+      if (!incoming || typeof incoming !== 'object') return defaultPhoto;
+      const caption = str(incoming.c, defaultPhoto.caption, 80);
+      const url = typeof incoming.u === 'string' && isShareableImageUrl(incoming.u) ? incoming.u.trim() : '';
+      return {
+        ...defaultPhoto,
+        caption,
+        url,
+      };
+    });
+
+    return {
+      ...base,
+      eyebrow: str(parsed.e, base.eyebrow, 40),
+      titleLine1: str(parsed.t1, base.titleLine1, 60),
+      titleLine2: str(parsed.t2, base.titleLine2, 60),
+      englishSubtitle: str(parsed.es, base.englishSubtitle, 60),
+      hostName,
+      classNameLabel: str(parsed.cn, base.classNameLabel, 40),
+      schoolName: str(parsed.sn, base.schoolName, 120),
+      addressText: str(parsed.ad, base.addressText, 200),
+      mapQuery: str(parsed.mq, base.mapQuery, 200),
+      monthLabel: str(parsed.ml, base.monthLabel, 24),
+      dayNumber: str(parsed.dn, base.dayNumber, 8),
+      weekdayLabel: str(parsed.wl, base.weekdayLabel, 24),
+      timeLabel: str(parsed.tl, base.timeLabel, 24),
+      quote: str(parsed.q, base.quote, 220),
+      phoneDisplay,
+      phoneHref: sanitizePhoneHref(phoneDisplay),
+      callButtonLabel: str(parsed.cl, `Gọi Cho ${hostName}`, 60),
+      polaroidCaption: str(parsed.pc, hostName, 50),
+      polaroidImageUrl:
+        typeof parsed.pi === 'string' && isShareableImageUrl(parsed.pi) ? parsed.pi.trim() : '',
+      filmPhotos,
+      themeAccent: accent,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function extractInvitationTokenFromLocation(search: string, hash: string): string {
+  const hashClean = hash.startsWith('#') ? hash.slice(1) : hash;
+  if (hashClean) {
+    const hashParams = new URLSearchParams(hashClean);
+    const fromHash = hashParams.get('d');
+    if (fromHash) return fromHash;
+  }
+  const searchParams = new URLSearchParams(search);
+  return searchParams.get('d') || '';
+}
+
 export function parseGuestNameFromSearch(search: string): string {
   const params = new URLSearchParams(search);
   const raw = params.get('to') || params.get('guest') || '';
   return raw.trim().slice(0, 60);
 }
 
-export function buildPersonalizedInviteUrl(baseUrl: string, guestName: string): string {
+export function buildPersonalizedInviteUrl(
+  baseUrl: string,
+  guestName: string,
+  config?: InvitationConfig
+): string {
   const trimmedBase = baseUrl.split('#')[0].split('?')[0];
   const cleanGuest = guestName.trim();
-  if (!cleanGuest) return trimmedBase;
   const params = new URLSearchParams();
-  params.set('to', cleanGuest.slice(0, 60));
-  return `${trimmedBase}?${params.toString()}`;
+  if (cleanGuest) {
+    params.set('to', cleanGuest.slice(0, 60));
+  }
+  const query = params.toString();
+  const hash = config ? `#d=${encodeInvitationToToken(config)}` : '';
+  return `${trimmedBase}${query ? `?${query}` : ''}${hash}`;
+}
+
+export function hasLocalUploadedPhotos(config: InvitationConfig): boolean {
+  if (config.polaroidImageUrl.startsWith('data:image/')) return true;
+  return config.filmPhotos.some((p) => p.url.startsWith('data:image/'));
 }
 
 export function buildGoogleMapsSearchUrl(query: string): string {

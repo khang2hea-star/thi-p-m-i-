@@ -7,6 +7,9 @@ import {
   THEME_ACCENT_PALETTE,
   buildGoogleMapsEmbedUrl,
   buildGoogleMapsSearchUrl,
+  decodeInvitationFromToken,
+  encodeInvitationToToken,
+  extractInvitationTokenFromLocation,
   parseGuestNameFromSearch,
   sanitizePhoneHref,
 } from './utils/invitation';
@@ -34,16 +37,33 @@ import { PhotoLightbox } from './components/PhotoLightbox';
 const LOCAL_CONFIG_KEY = 'ky-yeu-config-v1';
 const LOCAL_RSVPS_KEY = 'ky-yeu-rsvps-v1';
 
-export default function App() {
-  const [config, setConfig] = useState<InvitationConfig>(() => {
-    try {
-      const saved = localStorage.getItem(LOCAL_CONFIG_KEY);
-      if (saved) return { ...DEFAULT_INVITATION_CONFIG, ...JSON.parse(saved) };
-    } catch {
-      // ignore storage errors
+function readInitialConfig(): InvitationConfig {
+  if (typeof window !== 'undefined') {
+    const token = extractInvitationTokenFromLocation(window.location.search, window.location.hash);
+    if (token) {
+      const fromUrl = decodeInvitationFromToken(token);
+      if (fromUrl) {
+        return fromUrl;
+      }
     }
-    return DEFAULT_INVITATION_CONFIG;
+  }
+  try {
+    const saved = localStorage.getItem(LOCAL_CONFIG_KEY);
+    if (saved) return { ...DEFAULT_INVITATION_CONFIG, ...JSON.parse(saved) };
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_INVITATION_CONFIG;
+}
+
+export default function App() {
+  const [hasUrlConfig] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const token = extractInvitationTokenFromLocation(window.location.search, window.location.hash);
+    return Boolean(token && decodeInvitationFromToken(token));
   });
+
+  const [config, setConfig] = useState<InvitationConfig>(readInitialConfig);
 
   const [rsvps, setRsvps] = useState<RsvpEntry[]>(() => {
     try {
@@ -69,7 +89,7 @@ export default function App() {
 
   const playerRef = useRef<MusicBoxPlayer | null>(null);
 
-  // Sync with backend Express store on load
+  // Sync with backend Express store on load (never overwrite an explicit shared link config!)
   useEffect(() => {
     let active = true;
     async function loadState() {
@@ -81,7 +101,7 @@ export default function App() {
           rsvps?: RsvpEntry[];
         };
         if (!active) return;
-        if (data.invitation) {
+        if (data.invitation && !hasUrlConfig) {
           setConfig(data.invitation);
           try {
             localStorage.setItem(LOCAL_CONFIG_KEY, JSON.stringify(data.invitation));
@@ -98,7 +118,7 @@ export default function App() {
           }
         }
       } catch {
-        // Offline / static fallback silently keeps localStorage state
+        // Offline / static Vercel fallback keeps URL token & localStorage state
       }
     }
     void loadState();
@@ -106,7 +126,7 @@ export default function App() {
       active = false;
       playerRef.current?.stop();
     };
-  }, []);
+  }, [hasUrlConfig]);
 
   function toggleMusic() {
     if (!playerRef.current) {
@@ -129,6 +149,14 @@ export default function App() {
     } catch {
       // ignore quota
     }
+    // Always sync edited details into URL hash so even copying the address bar works across devices on Vercel!
+    try {
+      const token = encodeInvitationToToken(nextConfig);
+      const nextUrl = `${window.location.pathname}${window.location.search}#d=${token}`;
+      window.history.replaceState(null, '', nextUrl);
+    } catch {
+      // ignore history errors
+    }
     try {
       const res = await fetch('/api/invitation', {
         method: 'PUT',
@@ -140,7 +168,7 @@ export default function App() {
         if (data.invitation) setConfig(data.invitation);
       }
     } catch {
-      // fallback already saved in localStorage
+      // fallback already saved in URL hash & localStorage
     } finally {
       setIsSavingConfig(false);
     }
@@ -150,6 +178,11 @@ export default function App() {
     setConfig(DEFAULT_INVITATION_CONFIG);
     try {
       localStorage.setItem(LOCAL_CONFIG_KEY, JSON.stringify(DEFAULT_INVITATION_CONFIG));
+    } catch {
+      // ignore
+    }
+    try {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
     } catch {
       // ignore
     }
