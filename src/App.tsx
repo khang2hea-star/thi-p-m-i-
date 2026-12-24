@@ -42,6 +42,10 @@ const LOCAL_CLIENT_KEY = 'ky-yeu-client-id-v1';
 const BG_MUSIC_PRIMARY = '/bg-music.mp3';
 const BG_MUSIC_FALLBACK = '/assets/aistudio/Following_-_Watch_videos_from_creators_you_follow_-_TikTok_6d2464f0.mp3';
 
+function stripSampleEntries(list: RsvpEntry[]): RsvpEntry[] {
+  return list.filter((item) => item && typeof item.id === 'string' && !item.id.startsWith('seed-'));
+}
+
 function getOrCreateClientKey(): string {
   try {
     const existing = localStorage.getItem(LOCAL_CLIENT_KEY);
@@ -97,7 +101,7 @@ export default function App() {
   const [rsvps, setRsvps] = useState<RsvpEntry[]>(() => {
     try {
       const saved = localStorage.getItem(LOCAL_RSVPS_KEY);
-      if (saved) return JSON.parse(saved) as RsvpEntry[];
+      if (saved) return stripSampleEntries(JSON.parse(saved) as RsvpEntry[]);
     } catch {
       // ignore storage errors
     }
@@ -131,10 +135,11 @@ export default function App() {
         const res = await fetch('/api/rsvps');
         if (res.ok) {
           const data = (await res.json()) as { rsvps?: RsvpEntry[] };
-          if (active && Array.isArray(data.rsvps) && data.rsvps.length > 0) {
-            setRsvps(data.rsvps);
+          if (active && Array.isArray(data.rsvps)) {
+            const realOnly = stripSampleEntries(data.rsvps);
+            setRsvps(realOnly);
             try {
-              localStorage.setItem(LOCAL_RSVPS_KEY, JSON.stringify(data.rsvps));
+              localStorage.setItem(LOCAL_RSVPS_KEY, JSON.stringify(realOnly));
             } catch {
               // ignore
             }
@@ -162,9 +167,10 @@ export default function App() {
           }
         }
         if (Array.isArray(data.rsvps)) {
-          setRsvps(data.rsvps);
+          const realOnly = stripSampleEntries(data.rsvps);
+          setRsvps(realOnly);
           try {
-            localStorage.setItem(LOCAL_RSVPS_KEY, JSON.stringify(data.rsvps));
+            localStorage.setItem(LOCAL_RSVPS_KEY, JSON.stringify(realOnly));
           } catch {
             // ignore quota errors
           }
@@ -179,54 +185,61 @@ export default function App() {
     };
   }, [hasUrlConfig]);
 
-  // Auto-play background MP3 when anyone enters the page, with seamless multi-gesture fallback
+  // Auto-play background MP3 at full volume with synchronous user-gesture unlock for mobile Safari/Chrome
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
-    audio.volume = 0.72;
+    audio.muted = false;
+    audio.volume = 1.0;
 
     const cleanupUnlock = () => {
-      window.removeEventListener('pointerdown', tryUnlock);
-      window.removeEventListener('pointerup', tryUnlock);
-      window.removeEventListener('touchend', tryUnlock);
-      window.removeEventListener('click', tryUnlock);
-      window.removeEventListener('keydown', tryUnlock);
-      window.removeEventListener('scroll', tryUnlock);
+      document.removeEventListener('pointerdown', tryUnlock);
+      document.removeEventListener('touchend', tryUnlock);
+      document.removeEventListener('click', tryUnlock);
+      document.removeEventListener('keydown', tryUnlock);
     };
 
-    const attemptPlay = async () => {
+    const startPlayback = () => {
       if (userPausedRef.current) return;
-      try {
-        await audio.play();
-        setIsMusicPlaying(true);
-        cleanupUnlock();
-      } catch {
-        setIsMusicPlaying(false);
+      audio.muted = false;
+      audio.volume = 1.0;
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            setIsMusicPlaying(true);
+            cleanupUnlock();
+          })
+          .catch(() => {
+            setIsMusicPlaying(false);
+          });
       }
     };
 
     const tryUnlock = (event: Event) => {
       const target = event.target as HTMLElement | null;
-      if (target && target.closest('[data-testid="music-toggle"]')) return;
-      void attemptPlay();
+      if (target && target.closest('[data-testid="music-toggle"], [data-testid="music-hint"]')) return;
+      startPlayback();
     };
 
-    const onPlay = () => setIsMusicPlaying(true);
+    const onPlaying = () => {
+      setIsMusicPlaying(true);
+      cleanupUnlock();
+    };
     const onPause = () => setIsMusicPlaying(false);
-    audio.addEventListener('play', onPlay);
+
+    audio.addEventListener('playing', onPlaying);
     audio.addEventListener('pause', onPause);
 
-    void attemptPlay();
-    window.addEventListener('pointerdown', tryUnlock, { passive: true });
-    window.addEventListener('pointerup', tryUnlock, { passive: true });
-    window.addEventListener('touchend', tryUnlock, { passive: true });
-    window.addEventListener('click', tryUnlock, { passive: true });
-    window.addEventListener('scroll', tryUnlock, { passive: true });
-    window.addEventListener('keydown', tryUnlock);
+    startPlayback();
+    document.addEventListener('pointerdown', tryUnlock, { passive: true });
+    document.addEventListener('touchend', tryUnlock, { passive: true });
+    document.addEventListener('click', tryUnlock, { passive: true });
+    document.addEventListener('keydown', tryUnlock);
 
     return () => {
       cleanupUnlock();
-      audio.removeEventListener('play', onPlay);
+      audio.removeEventListener('playing', onPlaying);
       audio.removeEventListener('pause', onPause);
     };
   }, [musicSrc]);
@@ -242,10 +255,20 @@ export default function App() {
     } else {
       userPausedRef.current = false;
       setUserManuallyPaused(false);
-      void audio
-        .play()
-        .then(() => setIsMusicPlaying(true))
-        .catch(() => setIsMusicPlaying(false));
+      audio.muted = false;
+      audio.volume = 1.0;
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => setIsMusicPlaying(true))
+          .catch(() => {
+            // Try fallback MP3 path if primary failed to decode/load
+            if (musicSrc !== BG_MUSIC_FALLBACK) {
+              setMusicSrc(BG_MUSIC_FALLBACK);
+            }
+            setIsMusicPlaying(false);
+          });
+      }
     }
   }
 
@@ -825,6 +848,7 @@ export default function App() {
         {!isMusicPlaying && !userManuallyPaused && (
           <button
             type="button"
+            data-testid="music-hint"
             onClick={toggleMusic}
             className="min-h-[34px] rounded-full bg-white/92 backdrop-blur-md px-3 text-xs font-semibold text-[#56284c] border border-[#e6c4d6] shadow-sm hover:bg-white cursor-pointer whitespace-nowrap"
           >

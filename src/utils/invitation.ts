@@ -32,29 +32,7 @@ export const DEFAULT_INVITATION_CONFIG: InvitationConfig = {
   updatedAt: '2026-05-01T08:00:00.000Z',
 };
 
-export const INITIAL_SEED_RSVPS: RsvpEntry[] = [
-  {
-    id: 'seed-1',
-    guestName: 'Gia Bảo (9A1)',
-    message: 'Nhất định có mặt sớm giữ chỗ chụp hình cùng cả lớp nha!',
-    status: 'attending',
-    createdAt: '2026-05-02T09:15:00.000Z',
-  },
-  {
-    id: 'seed-2',
-    guestName: 'Khánh Linh',
-    message: 'Chúc tụi mình có bộ ảnh kỷ yếu cuối cấp 2 thật rực rỡ và đáng nhớ.',
-    status: 'attending',
-    createdAt: '2026-05-03T14:22:00.000Z',
-  },
-  {
-    id: 'seed-3',
-    guestName: 'Đức Huy',
-    message: 'Hôm đó mình vướng lịch thi rồi, tiếc quá! Hẹn tụi mình chụp bù buổi sau nhé.',
-    status: 'declined',
-    createdAt: '2026-05-04T19:05:00.000Z',
-  },
-];
+export const INITIAL_SEED_RSVPS: RsvpEntry[] = [];
 
 export const THEME_ACCENT_PALETTE: Record<
   InvitationConfig['themeAccent'],

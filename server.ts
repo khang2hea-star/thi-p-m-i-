@@ -61,7 +61,7 @@ function readStore(): StoreData {
                 ? parsed.invitation.filmPhotos
                 : DEFAULT_INVITATION_CONFIG.filmPhotos,
           },
-          rsvps: parsed.rsvps,
+          rsvps: parsed.rsvps.filter((item) => item && typeof item.id === 'string' && !item.id.startsWith('seed-')),
         };
       }
     }
