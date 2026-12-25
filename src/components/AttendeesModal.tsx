@@ -1,5 +1,5 @@
-import { useState, useMemo } from 'react';
-import { X, Search, CheckCircle2, Clock, ChevronRight, ArrowLeft, Trash2, Calendar, MapPin, School, Phone, Sparkles } from 'lucide-react';
+import { useState, useMemo, useEffect } from 'react';
+import { X, Search, CheckCircle2, Clock, ChevronRight, ArrowLeft, Trash2, Calendar, MapPin, School, Phone, Sparkles, RefreshCw } from 'lucide-react';
 import type { AttendanceStatus, RsvpEntry } from '../types/invitation';
 import {
   computeRsvpStats,
@@ -12,6 +12,9 @@ interface AttendeesModalProps {
   open: boolean;
   entries: RsvpEntry[];
   accentPrimary: string;
+  isLiveSynced?: boolean;
+  isRefreshing?: boolean;
+  onRefresh?: () => void;
   onClose: () => void;
   onDeleteRsvp: (id: string) => Promise<void>;
 }
@@ -20,12 +23,23 @@ export function AttendeesModal({
   open,
   entries,
   accentPrimary,
+  isLiveSynced = false,
+  isRefreshing = false,
+  onRefresh,
   onClose,
   onDeleteRsvp,
 }: AttendeesModalProps) {
   const [filter, setFilter] = useState<'all' | AttendanceStatus>('all');
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!open) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, [open]);
 
   const stats = useMemo(() => computeRsvpStats(entries), [entries]);
   const visibleEntries = useMemo(() => {
@@ -81,22 +95,47 @@ export function AttendeesModal({
               <h2 id="attendees-modal-title" className="font-display text-xl font-bold text-[#4a2243] truncate">
                 {selectedEntry ? selectedEntry.guestName : 'Danh Sách Tham Gia'}
               </h2>
-              <p className="text-[11px] text-[#7c4d71] tabular-nums">
-                {selectedEntry
-                  ? formatRelativeVietnameseTime(selectedEntry.updatedAt || selectedEntry.createdAt)
-                  : `Mỗi thiết bị/IP chỉ lưu lượt gửi mới nhất · ${stats.attending} đi / ${stats.declined} bận`}
+              <p className="text-[11px] text-[#7c4d71] tabular-nums flex items-center gap-1.5 flex-wrap">
+                {selectedEntry ? (
+                  formatRelativeVietnameseTime(selectedEntry.updatedAt || selectedEntry.createdAt, nowMs)
+                ) : (
+                  <>
+                    <span className="inline-flex items-center gap-1 font-medium text-[#1e6a40]">
+                      <span
+                        className={`h-2 w-2 rounded-full ${isLiveSynced ? 'bg-[#22a45b] animate-pulse' : 'bg-[#d97706]'}`}
+                        aria-hidden="true"
+                      />
+                      <span>{isLiveSynced ? 'Cập nhật trực tiếp' : 'Lưu tạm trên máy'}</span>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{stats.attending} đi / {stats.declined} bận</span>
+                  </>
+                )}
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleClose}
-            aria-label="Đóng danh sách tham gia"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-[#6f3d64] hover:bg-[#f7e2ec] cursor-pointer shrink-0"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            {!selectedEntry && onRefresh && (
+              <button
+                type="button"
+                onClick={onRefresh}
+                disabled={isRefreshing}
+                aria-label="Làm mới danh sách"
+                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full text-[#6f3d64] hover:bg-[#f7e2ec] cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleClose}
+              aria-label="Đóng danh sách tham gia"
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-[#6f3d64] hover:bg-[#f7e2ec] cursor-pointer shrink-0"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
         {/* Body */}
@@ -142,6 +181,11 @@ export function AttendeesModal({
             </div>
 
             <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2.5" data-testid="attendees-list">
+              {!isLiveSynced && (
+                <p className="rounded-lg bg-[#fff3e8] border border-[#f2cda9] px-3 py-2 text-[11px] leading-snug text-[#7a4218]">
+                  Để mọi người trên tất cả điện thoại cùng thấy danh sách này theo thời gian thực trên Vercel, hãy bật <strong>Storage → Blob (miễn phí)</strong> trong Vercel rồi Redeploy nhé.
+                </p>
+              )}
               {visibleEntries.length === 0 ? (
                 <div className="py-10 text-center rounded-xl bg-white/60 border border-dashed border-[#e2bfd1]">
                   <p className="text-sm text-[#78496c]">Chưa có ai trong danh sách này.</p>
@@ -175,7 +219,7 @@ export function AttendeesModal({
                         <p className="mt-1 text-xs text-[#704466] truncate">{entry.message}</p>
                         <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[#926286] tabular-nums">
                           <Clock className="h-3 w-3 shrink-0" />
-                          <span>{formatRelativeVietnameseTime(ts)}</span>
+                          <span>{formatRelativeVietnameseTime(ts, nowMs)}</span>
                           {entry.invitationSnapshot && (
                             <>
                               <span aria-hidden="true">·</span>
@@ -224,7 +268,7 @@ export function AttendeesModal({
                 </p>
               </div>
               <p className="text-[11px] text-[#8f6083]">
-                Cập nhật: <strong>{formatRelativeVietnameseTime(selectedEntry.updatedAt || selectedEntry.createdAt)}</strong>
+                Cập nhật: <strong>{formatRelativeVietnameseTime(selectedEntry.updatedAt || selectedEntry.createdAt, nowMs)}</strong>
               </p>
             </div>
 

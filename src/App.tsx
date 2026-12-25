@@ -36,9 +36,11 @@ import { ShareModal } from './components/ShareModal';
 import { PhotoLightbox } from './components/PhotoLightbox';
 import { AttendeesModal } from './components/AttendeesModal';
 
-const LOCAL_CONFIG_KEY = 'ky-yeu-config-v1';
+const LOCAL_CONFIG_KEY = 'ky-yeu-config-v2';
+const LEGACY_CONFIG_KEY = 'ky-yeu-config-v1';
 const LOCAL_RSVPS_KEY = 'ky-yeu-rsvps-v1';
 const LOCAL_CLIENT_KEY = 'ky-yeu-client-id-v1';
+const RSVP_CHANNEL_NAME = 'ky-yeu-rsvps-sync';
 const BG_MUSIC_PRIMARY = '/bg-music.mp3';
 const BG_MUSIC_FALLBACK = '/assets/aistudio/Following_-_Watch_videos_from_creators_you_follow_-_TikTok_6d2464f0.mp3';
 
@@ -72,6 +74,12 @@ function enforceLockedColor(cfg: InvitationConfig): InvitationConfig {
 
 function readInitialConfig(): InvitationConfig {
   if (typeof window !== 'undefined') {
+    // Wipe legacy v1 storage so every browser resets cleanly to the original blush-pink background & default art
+    try {
+      localStorage.removeItem(LEGACY_CONFIG_KEY);
+    } catch {
+      // ignore storage errors
+    }
     const token = extractInvitationTokenFromLocation(window.location.search, window.location.hash);
     if (token) {
       const fromUrl = decodeInvitationFromToken(token);
@@ -122,35 +130,78 @@ export default function App() {
   const [userManuallyPaused, setUserManuallyPaused] = useState(false);
   const [isSavingConfig, setIsSavingConfig] = useState(false);
   const [isSubmittingRsvp, setIsSubmittingRsvp] = useState(false);
+  const [isLiveSynced, setIsLiveSynced] = useState(false);
+  const [isRefreshingRsvps, setIsRefreshingRsvps] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const userPausedRef = useRef(false);
+  const broadcastRef = useRef<BroadcastChannel | null>(null);
 
-  // Sync with backend Express store on load (never overwrite an explicit shared link config!)
+  function applyRealRsvps(list: RsvpEntry[], broadcast = false) {
+    const realOnly = stripSampleEntries(list);
+    setRsvps(realOnly);
+    try {
+      localStorage.setItem(LOCAL_RSVPS_KEY, JSON.stringify(realOnly));
+    } catch {
+      // ignore quota errors
+    }
+    if (broadcast) {
+      try {
+        broadcastRef.current?.postMessage({ type: 'rsvps-updated', rsvps: realOnly });
+      } catch {
+        // ignore channel errors
+      }
+    }
+  }
+
+  async function refreshRsvpsNow(showSpinner = false) {
+    if (showSpinner) setIsRefreshingRsvps(true);
+    try {
+      const res = await fetch('/api/rsvps', { cache: 'no-store' });
+      if (res.ok) {
+        const data = (await res.json()) as { rsvps?: RsvpEntry[] };
+        if (Array.isArray(data.rsvps)) {
+          applyRealRsvps(data.rsvps);
+          setIsLiveSynced(true);
+          return true;
+        }
+      }
+      setIsLiveSynced(false);
+      return false;
+    } catch {
+      setIsLiveSynced(false);
+      return false;
+    } finally {
+      if (showSpinner) setIsRefreshingRsvps(false);
+    }
+  }
+
+  // Sync invitation & real-time public attendee list (BroadcastChannel + SSE stream + 5s polling fallback)
   useEffect(() => {
     let active = true;
-    async function loadState() {
+    let eventSource: EventSource | null = null;
+
+    if (typeof BroadcastChannel !== 'undefined') {
       try {
-        const res = await fetch('/api/rsvps');
-        if (res.ok) {
-          const data = (await res.json()) as { rsvps?: RsvpEntry[] };
-          if (active && Array.isArray(data.rsvps)) {
-            const realOnly = stripSampleEntries(data.rsvps);
-            setRsvps(realOnly);
-            try {
-              localStorage.setItem(LOCAL_RSVPS_KEY, JSON.stringify(realOnly));
-            } catch {
-              // ignore
-            }
+        const channel = new BroadcastChannel(RSVP_CHANNEL_NAME);
+        broadcastRef.current = channel;
+        channel.onmessage = (evt) => {
+          const msg = evt.data as { type?: string; rsvps?: RsvpEntry[] };
+          if (active && msg?.type === 'rsvps-updated' && Array.isArray(msg.rsvps)) {
+            setRsvps(stripSampleEntries(msg.rsvps));
           }
-          return;
-        }
+        };
       } catch {
-        // Offline / static fallback keeps localStorage state
+        // ignore unsupported environments
       }
+    }
+
+    async function loadInitial() {
+      const gotRsvps = await refreshRsvpsNow(false);
+      if (!active) return;
       try {
-        const res = await fetch('/api/state');
+        const res = await fetch('/api/state', { cache: 'no-store' });
         if (!res.ok) return;
         const data = (await res.json()) as {
           invitation?: InvitationConfig;
@@ -166,23 +217,65 @@ export default function App() {
             // ignore quota errors
           }
         }
-        if (Array.isArray(data.rsvps)) {
-          const realOnly = stripSampleEntries(data.rsvps);
-          setRsvps(realOnly);
-          try {
-            localStorage.setItem(LOCAL_RSVPS_KEY, JSON.stringify(realOnly));
-          } catch {
-            // ignore quota errors
-          }
+        if (!gotRsvps && Array.isArray(data.rsvps)) {
+          applyRealRsvps(data.rsvps);
+          setIsLiveSynced(true);
         }
       } catch {
-        // Offline / static Vercel fallback keeps URL token & localStorage state
+        // static Vercel / offline keeps local state
       }
     }
-    void loadState();
+    void loadInitial();
+
+    // Instant live push stream (works on Express server; cleanly falls back to polling on Vercel serverless)
+    if (typeof EventSource !== 'undefined') {
+      try {
+        eventSource = new EventSource('/api/rsvps/stream');
+        eventSource.onmessage = (evt) => {
+          try {
+            const payload = JSON.parse(evt.data) as { rsvps?: RsvpEntry[] };
+            if (active && Array.isArray(payload.rsvps)) {
+              applyRealRsvps(payload.rsvps);
+              setIsLiveSynced(true);
+            }
+          } catch {
+            // ignore malformed event
+          }
+        };
+        eventSource.onerror = () => {
+          eventSource?.close();
+          eventSource = null;
+        };
+      } catch {
+        eventSource = null;
+      }
+    }
+
+    // Real-time polling every 5 seconds while tab is visible (keeps Vercel serverless live across all phones)
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshRsvpsNow(false);
+      }
+    }, 5000);
+
+    const onVisibleOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshRsvpsNow(false);
+      }
+    };
+    window.addEventListener('focus', onVisibleOrFocus);
+    document.addEventListener('visibilitychange', onVisibleOrFocus);
+
     return () => {
       active = false;
+      window.clearInterval(pollTimer);
+      window.removeEventListener('focus', onVisibleOrFocus);
+      document.removeEventListener('visibilitychange', onVisibleOrFocus);
+      eventSource?.close();
+      broadcastRef.current?.close();
+      broadcastRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasUrlConfig]);
 
   // Auto-play background MP3 at full volume with synchronous user-gesture unlock for mobile Safari/Chrome
@@ -368,12 +461,8 @@ export default function App() {
           replaced?: boolean;
         };
         if (Array.isArray(data.rsvps)) {
-          setRsvps(data.rsvps);
-          try {
-            localStorage.setItem(LOCAL_RSVPS_KEY, JSON.stringify(data.rsvps));
-          } catch {
-            // ignore
-          }
+          applyRealRsvps(data.rsvps, true);
+          setIsLiveSynced(true);
         } else {
           const saved = data.entry || localEntry;
           setRsvps((prev) => {
@@ -383,8 +472,14 @@ export default function App() {
             } catch {
               // ignore
             }
+            try {
+              broadcastRef.current?.postMessage({ type: 'rsvps-updated', rsvps: list });
+            } catch {
+              // ignore
+            }
             return list;
           });
+          setIsLiveSynced(true);
         }
         if (data.replaced) {
           setSyncNotice('Đã cập nhật phản hồi mới nhất của bạn (mỗi IP chỉ giữ 1 lượt mới nhất).');
@@ -402,8 +497,14 @@ export default function App() {
         } catch {
           // ignore
         }
+        try {
+          broadcastRef.current?.postMessage({ type: 'rsvps-updated', rsvps: list });
+        } catch {
+          // ignore
+        }
         return list;
       });
+      setIsLiveSynced(false);
       setSyncNotice(
         wasReplaced
           ? 'Đã cập nhật lượt mới nhất trên máy này (bật Vercel Blob để đồng bộ chung mọi người).'
@@ -420,6 +521,11 @@ export default function App() {
       const next = prev.filter((item) => item.id !== id);
       try {
         localStorage.setItem(LOCAL_RSVPS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      try {
+        broadcastRef.current?.postMessage({ type: 'rsvps-updated', rsvps: next });
       } catch {
         // ignore
       }
@@ -484,7 +590,10 @@ export default function App() {
       <div className="fixed top-3 right-3 sm:top-4 sm:right-5 z-40 flex items-center gap-2">
         <button
           type="button"
-          onClick={() => setAttendeesOpen(true)}
+          onClick={() => {
+            setAttendeesOpen(true);
+            void refreshRsvpsNow(false);
+          }}
           aria-label="Xem danh sách ai tham gia"
           className="min-h-[40px] inline-flex items-center gap-1.5 rounded-full bg-white/88 backdrop-blur-md px-3 text-xs font-semibold text-[#4a2243] border border-[#ebd0de] shadow-sm hover:bg-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
         >
@@ -771,7 +880,10 @@ export default function App() {
             accentBorder={palette.border}
             onSubmitRsvp={handleSubmitRsvp}
             onDeleteRsvp={handleDeleteRsvp}
-            onOpenAttendees={() => setAttendeesOpen(true)}
+            onOpenAttendees={() => {
+              setAttendeesOpen(true);
+              void refreshRsvpsNow(false);
+            }}
             isAdminMode={true}
             isSubmitting={isSubmittingRsvp}
             syncNotice={syncNotice}
@@ -879,6 +991,9 @@ export default function App() {
         open={attendeesOpen}
         entries={rsvps}
         accentPrimary={palette.primary}
+        isLiveSynced={isLiveSynced}
+        isRefreshing={isRefreshingRsvps}
+        onRefresh={() => void refreshRsvpsNow(true)}
         onClose={() => setAttendeesOpen(false)}
         onDeleteRsvp={handleDeleteRsvp}
       />

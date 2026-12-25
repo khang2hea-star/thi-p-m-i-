@@ -58,6 +58,12 @@ export function RsvpGuestbook({
   const [justSubmitted, setJustSubmitted] = useState(false);
   const [filter, setFilter] = useState<'all' | AttendanceStatus>('all');
   const [hoveredSubmit, setHoveredSubmit] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (initialGuestName && !guestName) {
@@ -251,10 +257,19 @@ export function RsvpGuestbook({
         {justSubmitted && (
           <div
             role="status"
-            className="flex items-center justify-center gap-2 rounded-[8px] bg-white/90 border border-[#efc4d7] px-4 py-2.5 text-sm font-medium text-[#56284c] shadow-sm animate-sheet-in"
+            className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-[8px] bg-white/90 border border-[#efc4d7] px-4 py-2.5 text-sm font-medium text-[#56284c] shadow-sm animate-sheet-in"
           >
             <Check className="h-4 w-4 text-[#c2467c] shrink-0" />
             <span>Đã nhận lời chúc & xác nhận của bạn rồi nha!</span>
+            {onOpenAttendees && (
+              <button
+                type="button"
+                onClick={onOpenAttendees}
+                className="text-xs font-semibold underline text-[#b63c71] hover:text-[#56284c] cursor-pointer"
+              >
+                Xem danh sách
+              </button>
+            )}
           </div>
         )}
 
@@ -361,7 +376,7 @@ export function RsvpGuestbook({
                         {entry.status === 'attending' ? 'Sẽ tham gia' : 'Bận mất rồi'}
                         <span aria-hidden="true"> · </span>
                         <span className="tabular-nums">
-                          {formatRelativeVietnameseTime(entry.updatedAt || entry.createdAt)}
+                          {formatRelativeVietnameseTime(entry.updatedAt || entry.createdAt, nowMs)}
                         </span>
                       </span>
                     </div>

@@ -370,6 +370,27 @@ export function EditorDrawer({
 
           {tab === 'photos' && (
             <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2 rounded-xl bg-[#f6e8f1] border border-[#e5c7d9] px-3 py-2 text-[11px] text-[#56284c]">
+                <span>Nền gốc: hồng phấn sữa nhấn tím mận</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraft((prev) => ({
+                      ...prev,
+                      themeAccent: 'plum',
+                      polaroidImageUrl: '',
+                      filmPhotos: prev.filmPhotos.map((p) => ({ ...p, url: '' })),
+                    }));
+                    setUploadError(null);
+                    setUploadNotice('Đã đưa toàn bộ ảnh về hình mặc định! Bấm "Lưu thiệp" để áp dụng.');
+                  }}
+                  className="inline-flex items-center gap-1 font-semibold underline hover:text-[#3a1935] cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Về ảnh gốc</span>
+                </button>
+              </div>
+
               {uploadNotice && (
                 <p role="status" className="rounded-lg bg-[#e9f7ef] border border-[#b9e2ca] px-3 py-2 text-xs font-medium text-[#1e6a40]">
                   {uploadNotice}

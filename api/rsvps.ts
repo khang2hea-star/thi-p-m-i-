@@ -9,6 +9,7 @@ interface VercelRequestLike {
 }
 
 interface VercelResponseLike {
+  setHeader?: (name: string, value: string) => void;
   status: (code: number) => VercelResponseLike;
   json: (data: unknown) => void;
 }
@@ -73,13 +74,14 @@ async function readBlobRsvps(token: string): Promise<StoredRsvp[]> {
           Authorization: `Bearer ${token}`,
           'x-api-version': '7',
         },
+        cache: 'no-store',
       }
     );
     if (!listRes.ok) return [];
     const listData = (await listRes.json()) as { blobs?: Array<{ pathname: string; url: string }> };
     const found = listData.blobs?.find((b) => b.pathname === BLOB_LIST_PATH);
     if (!found?.url) return [];
-    const fileRes = await fetch(`${found.url}?t=${Date.now()}`);
+    const fileRes = await fetch(`${found.url}?t=${Date.now()}`, { cache: 'no-store' });
     if (!fileRes.ok) return [];
     const parsed = await fileRes.json();
     return Array.isArray(parsed) ? (parsed as StoredRsvp[]) : [];
@@ -108,6 +110,7 @@ async function writeBlobRsvps(token: string, entries: StoredRsvp[]): Promise<boo
 }
 
 export default async function handler(req: VercelRequestLike, res: VercelResponseLike) {
+  res.setHeader?.('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   const token = process.env.BLOB_READ_WRITE_TOKEN;
   if (!token) {
     res.status(503).json({
@@ -120,7 +123,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
 
   if (req.method === 'GET') {
     const entries = await readBlobRsvps(token);
-    res.status(200).json({ rsvps: stripPrivateKeys(entries) });
+    res.status(200).json({ rsvps: stripPrivateKeys(entries), synced: true });
     return;
   }
 

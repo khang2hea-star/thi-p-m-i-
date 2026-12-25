@@ -226,8 +226,48 @@ async function startServer() {
     res.sendFile(filePath);
   });
 
+  // Connected SSE clients for instant real-time attendee updates
+  const rsvpStreamClients = new Set<express.Response>();
+  const broadcastRsvps = (entries: RsvpEntry[]) => {
+    const payload = `data: ${JSON.stringify({ rsvps: stripPrivateRsvpKeys(entries) })}\n\n`;
+    for (const client of rsvpStreamClients) {
+      try {
+        client.write(payload);
+      } catch {
+        rsvpStreamClients.delete(client);
+      }
+    }
+  };
+
+  // Real-time Server-Sent Events stream for public attendee list
+  app.get('/api/rsvps/stream', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const store = readStore();
+    res.write(`data: ${JSON.stringify({ rsvps: stripPrivateRsvpKeys(store.rsvps) })}\n\n`);
+    rsvpStreamClients.add(res);
+
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        clearInterval(heartbeat);
+        rsvpStreamClients.delete(res);
+      }
+    }, 25000);
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      rsvpStreamClients.delete(res);
+    });
+  });
+
   // Load current yearbook invitation & guestbook
   app.get('/api/state', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const store = readStore();
     res.json({
       invitation: store.invitation,
@@ -237,8 +277,9 @@ async function startServer() {
 
   // Load attendee RSVP list
   app.get('/api/rsvps', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const store = readStore();
-    res.json({ rsvps: stripPrivateRsvpKeys(store.rsvps) });
+    res.json({ rsvps: stripPrivateRsvpKeys(store.rsvps), synced: true });
   });
 
   // Update invitation configuration
@@ -331,20 +372,36 @@ async function startServer() {
     const { list, replaced } = upsertRsvpByKey(store.rsvps, entry, submitterKey);
     const nextRsvps = list.slice(0, 300);
     writeStore({ ...store, rsvps: nextRsvps });
+    broadcastRsvps(nextRsvps);
     const { submitterKey: _ignore, ...publicEntry } = entry;
     res.status(201).json({
       entry: publicEntry,
       rsvps: stripPrivateRsvpKeys(nextRsvps),
       replaced,
+      synced: true,
     });
   });
 
-  // Delete an RSVP entry
+  // Delete an RSVP entry (supports both query ?id= and path param /:id)
+  app.delete('/api/rsvps', (req, res) => {
+    const targetId = typeof req.query.id === 'string' ? req.query.id : '';
+    if (!targetId) {
+      res.status(400).json({ error: 'Missing id' });
+      return;
+    }
+    const store = readStore();
+    const nextRsvps = store.rsvps.filter((item) => item.id !== targetId);
+    writeStore({ ...store, rsvps: nextRsvps });
+    broadcastRsvps(nextRsvps);
+    res.json({ deletedId: targetId, rsvps: stripPrivateRsvpKeys(nextRsvps) });
+  });
+
   app.delete('/api/rsvps/:id', (req, res) => {
     const targetId = req.params.id;
     const store = readStore();
     const nextRsvps = store.rsvps.filter((item) => item.id !== targetId);
     writeStore({ ...store, rsvps: nextRsvps });
+    broadcastRsvps(nextRsvps);
     res.json({ deletedId: targetId, rsvps: stripPrivateRsvpKeys(nextRsvps) });
   });
 
