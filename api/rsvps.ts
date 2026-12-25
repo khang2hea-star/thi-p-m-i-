@@ -111,6 +111,12 @@ async function writeBlobRsvps(token: string, entries: StoredRsvp[]): Promise<boo
 
 export default async function handler(req: VercelRequestLike, res: VercelResponseLike) {
   res.setHeader?.('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+
+  if (req.method === 'GET' && req.query?.mode === 'key') {
+    res.status(200).json({ submitterKey: `ip_${hashClientIp(req)}` });
+    return;
+  }
+
   const token = process.env.BLOB_READ_WRITE_TOKEN;
   if (!token) {
     res.status(503).json({

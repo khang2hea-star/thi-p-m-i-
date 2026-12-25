@@ -275,9 +275,13 @@ async function startServer() {
     });
   });
 
-  // Load attendee RSVP list
-  app.get('/api/rsvps', (_req, res) => {
+  // Load attendee RSVP list (or resolve hashed IP key for Firestore per-IP dedupe)
+  app.get('/api/rsvps', (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    if (req.query.mode === 'key') {
+      res.json({ submitterKey: `ip_${getHashedClientIp(req)}` });
+      return;
+    }
     const store = readStore();
     res.json({ rsvps: stripPrivateRsvpKeys(store.rsvps), synced: true });
   });

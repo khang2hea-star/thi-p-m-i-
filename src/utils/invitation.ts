@@ -392,21 +392,24 @@ export function formatRelativeVietnameseTime(isoDate: string, nowMs: number = Da
 }
 
 export function buildInvitationSnapshot(config: InvitationConfig): NonNullable<RsvpEntry['invitationSnapshot']> {
+  const hostName = (config.hostName || '').trim().slice(0, 50) || DEFAULT_INVITATION_CONFIG.hostName;
+  const img = (config.polaroidImageUrl || '').trim();
+  const safePhoto =
+    isShareableImageUrl(img) || isSafeInlineDataImage(img, MAX_INLINE_POLAROID_LEN) ? img : '';
+
   return {
-    hostName: config.hostName,
-    classNameLabel: config.classNameLabel,
-    schoolName: config.schoolName,
-    addressText: config.addressText,
-    monthLabel: config.monthLabel,
-    dayNumber: config.dayNumber,
-    weekdayLabel: config.weekdayLabel,
-    timeLabel: config.timeLabel,
-    quote: config.quote,
-    phoneDisplay: config.phoneDisplay,
-    polaroidCaption: config.polaroidCaption,
-    ...(isShareableImageUrl(config.polaroidImageUrl)
-      ? { polaroidImageUrl: config.polaroidImageUrl.trim() }
-      : {}),
+    hostName,
+    classNameLabel: (config.classNameLabel || '').trim().slice(0, 40),
+    schoolName: (config.schoolName || '').trim().slice(0, 120),
+    addressText: (config.addressText || '').trim().slice(0, 200),
+    monthLabel: (config.monthLabel || '').trim().slice(0, 24),
+    dayNumber: (config.dayNumber || '').trim().slice(0, 8),
+    weekdayLabel: (config.weekdayLabel || '').trim().slice(0, 24),
+    timeLabel: (config.timeLabel || '').trim().slice(0, 24),
+    quote: (config.quote || '').trim().slice(0, 220),
+    phoneDisplay: (config.phoneDisplay || '').trim().slice(0, 25),
+    polaroidCaption: (config.polaroidCaption || '').trim().slice(0, 50) || hostName,
+    ...(safePhoto ? { polaroidImageUrl: safePhoto } : {}),
   };
 }
 

@@ -34,11 +34,17 @@ import { EditorDrawer } from './components/EditorDrawer';
 import { ShareModal } from './components/ShareModal';
 import { PhotoLightbox } from './components/PhotoLightbox';
 import { AttendeesModal } from './components/AttendeesModal';
+import {
+  deleteServerRsvpFromFirestore,
+  fetchServerRsvpsOnce,
+  resolveServerSubmitterKey,
+  saveServerRsvpToFirestore,
+  subscribeToServerRsvps,
+} from './firebase';
 
 const LOCAL_CONFIG_KEY = 'ky-yeu-config-v2';
 const LEGACY_CONFIG_KEY = 'ky-yeu-config-v1';
 const LEGACY_LOCAL_RSVPS_KEY = 'ky-yeu-rsvps-v1';
-const RSVP_CHANNEL_NAME = 'ky-yeu-rsvps-sync';
 const BG_MUSIC_PRIMARY = '/bg-music.mp3';
 const BG_MUSIC_FALLBACK = '/assets/aistudio/Following_-_Watch_videos_from_creators_you_follow_-_TikTok_6d2464f0.mp3';
 
@@ -114,34 +120,14 @@ export default function App() {
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const userPausedRef = useRef(false);
-  const broadcastRef = useRef<BroadcastChannel | null>(null);
-
-  function applyRealRsvps(list: RsvpEntry[], broadcast = false) {
-    const realOnly = stripSampleEntries(list);
-    setRsvps(realOnly);
-    if (broadcast) {
-      try {
-        broadcastRef.current?.postMessage({ type: 'rsvps-updated', rsvps: realOnly });
-      } catch {
-        // ignore channel errors
-      }
-    }
-  }
 
   async function refreshRsvpsNow(showSpinner = false) {
     if (showSpinner) setIsRefreshingRsvps(true);
     try {
-      const res = await fetch('/api/rsvps', { cache: 'no-store' });
-      if (res.ok) {
-        const data = (await res.json()) as { rsvps?: RsvpEntry[] };
-        if (Array.isArray(data.rsvps)) {
-          applyRealRsvps(data.rsvps);
-          setIsLiveSynced(true);
-          return true;
-        }
-      }
-      setIsLiveSynced(false);
-      return false;
+      const entries = await fetchServerRsvpsOnce();
+      setRsvps(stripSampleEntries(entries));
+      setIsLiveSynced(true);
+      return true;
     } catch {
       setIsLiveSynced(false);
       return false;
@@ -150,10 +136,9 @@ export default function App() {
     }
   }
 
-  // Sync invitation & real-time public attendee list (BroadcastChannel + SSE stream + 5s polling fallback)
+  // Real-time server sync via Firebase Firestore (shared across all devices, browsers & Vercel)
   useEffect(() => {
     let active = true;
-    let eventSource: EventSource | null = null;
 
     // Remove any legacy local-only RSVP cache so everyone sees strictly server data
     try {
@@ -162,30 +147,24 @@ export default function App() {
       // ignore storage errors
     }
 
-    if (typeof BroadcastChannel !== 'undefined') {
-      try {
-        const channel = new BroadcastChannel(RSVP_CHANNEL_NAME);
-        broadcastRef.current = channel;
-        channel.onmessage = (evt) => {
-          const msg = evt.data as { type?: string; rsvps?: RsvpEntry[] };
-          if (active && msg?.type === 'rsvps-updated' && Array.isArray(msg.rsvps)) {
-            setRsvps(stripSampleEntries(msg.rsvps));
-          }
-        };
-      } catch {
-        // ignore unsupported environments
+    const unsubscribe = subscribeToServerRsvps(
+      (entries) => {
+        if (!active) return;
+        setRsvps(stripSampleEntries(entries));
+        setIsLiveSynced(true);
+      },
+      () => {
+        if (!active) return;
+        setIsLiveSynced(false);
       }
-    }
+    );
 
-    async function loadInitial() {
-      const gotRsvps = await refreshRsvpsNow(false);
-      if (!active) return;
+    async function loadInitialConfig() {
       try {
         const res = await fetch('/api/state', { cache: 'no-store' });
         if (!res.ok) return;
         const data = (await res.json()) as {
           invitation?: InvitationConfig;
-          rsvps?: RsvpEntry[];
         };
         if (!active) return;
         if (data.invitation && !hasUrlConfig) {
@@ -197,65 +176,16 @@ export default function App() {
             // ignore quota errors
           }
         }
-        if (!gotRsvps && Array.isArray(data.rsvps)) {
-          applyRealRsvps(data.rsvps);
-          setIsLiveSynced(true);
-        }
       } catch {
-        // static Vercel / offline keeps local state
+        // static host keeps URL/default invitation config
       }
     }
-    void loadInitial();
-
-    // Instant live push stream (works on Express server; cleanly falls back to polling on Vercel serverless)
-    if (typeof EventSource !== 'undefined') {
-      try {
-        eventSource = new EventSource('/api/rsvps/stream');
-        eventSource.onmessage = (evt) => {
-          try {
-            const payload = JSON.parse(evt.data) as { rsvps?: RsvpEntry[] };
-            if (active && Array.isArray(payload.rsvps)) {
-              applyRealRsvps(payload.rsvps);
-              setIsLiveSynced(true);
-            }
-          } catch {
-            // ignore malformed event
-          }
-        };
-        eventSource.onerror = () => {
-          eventSource?.close();
-          eventSource = null;
-        };
-      } catch {
-        eventSource = null;
-      }
-    }
-
-    // Real-time polling every 5 seconds while tab is visible (keeps Vercel serverless live across all phones)
-    const pollTimer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void refreshRsvpsNow(false);
-      }
-    }, 5000);
-
-    const onVisibleOrFocus = () => {
-      if (document.visibilityState === 'visible') {
-        void refreshRsvpsNow(false);
-      }
-    };
-    window.addEventListener('focus', onVisibleOrFocus);
-    document.addEventListener('visibilitychange', onVisibleOrFocus);
+    void loadInitialConfig();
 
     return () => {
       active = false;
-      window.clearInterval(pollTimer);
-      window.removeEventListener('focus', onVisibleOrFocus);
-      document.removeEventListener('visibilitychange', onVisibleOrFocus);
-      eventSource?.close();
-      broadcastRef.current?.close();
-      broadcastRef.current = null;
+      unsubscribe();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasUrlConfig]);
 
   // Auto-play background MP3 at full volume with synchronous user-gesture unlock for mobile Safari/Chrome
@@ -417,34 +347,19 @@ export default function App() {
     const invitationSnapshot = buildInvitationSnapshot(config);
 
     try {
-      const res = await fetch('/api/rsvps', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...payload, invitationSnapshot }),
+      const submitterKey = await resolveServerSubmitterKey();
+      const { replaced } = await saveServerRsvpToFirestore(submitterKey, {
+        ...payload,
+        invitationSnapshot,
       });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          entry?: RsvpEntry;
-          rsvps?: RsvpEntry[];
-          replaced?: boolean;
-        };
-        if (Array.isArray(data.rsvps)) {
-          applyRealRsvps(data.rsvps, true);
-        } else {
-          await refreshRsvpsNow(false);
-        }
-        setIsLiveSynced(true);
-        if (data.replaced) {
-          setSyncNotice('Đã cập nhật phản hồi mới nhất của bạn lên máy chủ (mỗi IP chỉ giữ 1 lượt mới nhất).');
-        }
-        return true;
+      setIsLiveSynced(true);
+      if (replaced) {
+        setSyncNotice('Đã cập nhật phản hồi mới nhất của bạn lên máy chủ (mỗi IP chỉ giữ 1 lượt mới nhất).');
       }
-      setIsLiveSynced(false);
-      setSyncNotice('Chưa lưu được lên máy chủ dùng chung. Vui lòng thử lại hoặc kết nối cơ sở dữ liệu cho web.');
-      return false;
+      return true;
     } catch {
       setIsLiveSynced(false);
-      setSyncNotice('Không kết nối được máy chủ để lưu xác nhận. Danh sách không lưu cục bộ trên máy cá nhân.');
+      setSyncNotice('Không lưu được lên máy chủ Firebase. Vui lòng thử lại sau nha!');
       return false;
     } finally {
       setIsSubmittingRsvp(false);
@@ -453,23 +368,10 @@ export default function App() {
 
   async function handleDeleteRsvp(id: string) {
     try {
-      let res = await fetch(`/api/rsvps?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
-      if (!res.ok) {
-        res = await fetch(`/api/rsvps/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      }
-      if (res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { rsvps?: RsvpEntry[] };
-        if (Array.isArray(data.rsvps)) {
-          applyRealRsvps(data.rsvps, true);
-        } else {
-          await refreshRsvpsNow(false);
-        }
-        setIsLiveSynced(true);
-      } else {
-        setSyncNotice('Không xóa được trên máy chủ. Vui lòng thử lại sau.');
-      }
+      await deleteServerRsvpFromFirestore(id);
+      setIsLiveSynced(true);
     } catch {
-      setSyncNotice('Không kết nối được máy chủ để xóa phản hồi.');
+      setSyncNotice('Không xóa được trên máy chủ. Vui lòng thử lại sau.');
     }
   }
 

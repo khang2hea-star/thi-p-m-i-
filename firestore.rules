@@ -1,0 +1,99 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidSnapshot(snap) {
+      return snap is map
+        && snap.keys().hasAll([
+          'hostName',
+          'classNameLabel',
+          'schoolName',
+          'addressText',
+          'monthLabel',
+          'dayNumber',
+          'weekdayLabel',
+          'timeLabel',
+          'quote',
+          'phoneDisplay',
+          'polaroidCaption'
+        ])
+        && snap.keys().hasOnly([
+          'hostName',
+          'classNameLabel',
+          'schoolName',
+          'addressText',
+          'monthLabel',
+          'dayNumber',
+          'weekdayLabel',
+          'timeLabel',
+          'quote',
+          'phoneDisplay',
+          'polaroidCaption',
+          'polaroidImageUrl'
+        ])
+        && snap.hostName is string && snap.hostName.size() >= 1 && snap.hostName.size() <= 50
+        && snap.classNameLabel is string && snap.classNameLabel.size() <= 40
+        && snap.schoolName is string && snap.schoolName.size() <= 120
+        && snap.addressText is string && snap.addressText.size() <= 200
+        && snap.monthLabel is string && snap.monthLabel.size() <= 24
+        && snap.dayNumber is string && snap.dayNumber.size() <= 8
+        && snap.weekdayLabel is string && snap.weekdayLabel.size() <= 24
+        && snap.timeLabel is string && snap.timeLabel.size() <= 24
+        && snap.quote is string && snap.quote.size() <= 220
+        && snap.phoneDisplay is string && snap.phoneDisplay.size() <= 25
+        && snap.polaroidCaption is string && snap.polaroidCaption.size() <= 50
+        && (!('polaroidImageUrl' in snap) || (snap.polaroidImageUrl is string && snap.polaroidImageUrl.size() <= 24000));
+    }
+
+    function isValidRsvp(data, rsvpId) {
+      return data.keys().hasAll(['id', 'guestName', 'message', 'status', 'submitterKey', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'guestName', 'message', 'status', 'submitterKey', 'createdAt', 'updatedAt', 'invitationSnapshot'])
+        && data.id is string && data.id == rsvpId
+        && data.submitterKey is string && data.submitterKey == rsvpId
+        && data.guestName is string && data.guestName.size() >= 1 && data.guestName.size() <= 60
+        && data.message is string && data.message.size() <= 300
+        && data.status in ['attending', 'declined']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('invitationSnapshot' in data) || isValidSnapshot(data.invitationSnapshot));
+    }
+
+    // Shared real-time yearbook RSVP list (1 newest entry per hashed IP document ID)
+    match /rsvps/{rsvpId} {
+      allow get: if isValidId(rsvpId);
+      allow list: if existing().status in ['attending', 'declined'];
+
+      allow create: if isValidId(rsvpId)
+        && isValidRsvp(incoming(), rsvpId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(rsvpId)
+        && isValidRsvp(incoming(), rsvpId)
+        && incoming().id == existing().id
+        && incoming().submitterKey == existing().submitterKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['guestName', 'message', 'status', 'updatedAt', 'invitationSnapshot']);
+
+      allow delete: if isValidId(rsvpId);
+    }
+  }
+}
