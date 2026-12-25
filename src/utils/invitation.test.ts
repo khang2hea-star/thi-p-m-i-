@@ -60,22 +60,38 @@ test('personalized invite URL builds and parses Vietnamese names cleanly', () =>
   assert.equal(buildPersonalizedInviteUrl('https://example.com/', '   '), 'https://example.com/');
 });
 
-test('encode and decode invitation config preserves Vietnamese text, shareable URLs, and locks plum color', () => {
-  const localCustom = {
+test('encode and decode invitation config preserves Vietnamese text, compact uploaded photos, shareable URLs, and locks plum color', () => {
+  const compactWebp = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
+  const compactCustom = {
     ...DEFAULT_INVITATION_CONFIG,
     hostName: 'Gia Khang',
-    polaroidImageUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+    polaroidImageUrl: compactWebp,
   };
-  assert.equal(hasLocalUploadedPhotos(localCustom), true);
-  const localUrl = buildPersonalizedInviteUrl('https://demo.vercel.app/', 'Bảo Trâm', localCustom);
-  const localDecoded = decodeInvitationFromToken(
+  assert.equal(hasLocalUploadedPhotos(compactCustom), true);
+  const compactUrl = buildPersonalizedInviteUrl('https://demo.vercel.app/', 'Bảo Trâm', compactCustom);
+  const compactDecoded = decodeInvitationFromToken(
     extractInvitationTokenFromLocation(
-      localUrl.slice(localUrl.indexOf('?'), localUrl.indexOf('#')),
-      localUrl.slice(localUrl.indexOf('#'))
+      compactUrl.slice(compactUrl.indexOf('?'), compactUrl.indexOf('#')),
+      compactUrl.slice(compactUrl.indexOf('#'))
     )
   );
-  assert.ok(localDecoded);
-  assert.equal(localDecoded.polaroidImageUrl, '');
+  assert.ok(compactDecoded);
+  assert.equal(compactDecoded.polaroidImageUrl, compactWebp);
+
+  const oversized = {
+    ...DEFAULT_INVITATION_CONFIG,
+    hostName: 'Gia Khang',
+    polaroidImageUrl: `data:image/jpeg;base64,${'A'.repeat(25000)}`,
+  };
+  const oversizedUrl = buildPersonalizedInviteUrl('https://demo.vercel.app/', 'An', oversized);
+  const oversizedDecoded = decodeInvitationFromToken(
+    extractInvitationTokenFromLocation(
+      oversizedUrl.slice(oversizedUrl.indexOf('?'), oversizedUrl.indexOf('#')),
+      oversizedUrl.slice(oversizedUrl.indexOf('#'))
+    )
+  );
+  assert.ok(oversizedDecoded);
+  assert.equal(oversizedDecoded.polaroidImageUrl, '');
 
   const custom = {
     ...DEFAULT_INVITATION_CONFIG,

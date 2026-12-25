@@ -13,7 +13,6 @@ import {
   extractInvitationTokenFromLocation,
   parseGuestNameFromSearch,
   sanitizePhoneHref,
-  upsertRsvpByKey,
 } from './utils/invitation';
 import {
   CallButtonSticker,
@@ -38,26 +37,13 @@ import { AttendeesModal } from './components/AttendeesModal';
 
 const LOCAL_CONFIG_KEY = 'ky-yeu-config-v2';
 const LEGACY_CONFIG_KEY = 'ky-yeu-config-v1';
-const LOCAL_RSVPS_KEY = 'ky-yeu-rsvps-v1';
-const LOCAL_CLIENT_KEY = 'ky-yeu-client-id-v1';
+const LEGACY_LOCAL_RSVPS_KEY = 'ky-yeu-rsvps-v1';
 const RSVP_CHANNEL_NAME = 'ky-yeu-rsvps-sync';
 const BG_MUSIC_PRIMARY = '/bg-music.mp3';
 const BG_MUSIC_FALLBACK = '/assets/aistudio/Following_-_Watch_videos_from_creators_you_follow_-_TikTok_6d2464f0.mp3';
 
 function stripSampleEntries(list: RsvpEntry[]): RsvpEntry[] {
   return list.filter((item) => item && typeof item.id === 'string' && !item.id.startsWith('seed-'));
-}
-
-function getOrCreateClientKey(): string {
-  try {
-    const existing = localStorage.getItem(LOCAL_CLIENT_KEY);
-    if (existing) return existing;
-    const generated = `dev-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-    localStorage.setItem(LOCAL_CLIENT_KEY, generated);
-    return generated;
-  } catch {
-    return 'dev-local';
-  }
 }
 
 function enforceLockedColor(cfg: InvitationConfig): InvitationConfig {
@@ -106,15 +92,7 @@ export default function App() {
 
   const [config, setConfig] = useState<InvitationConfig>(readInitialConfig);
 
-  const [rsvps, setRsvps] = useState<RsvpEntry[]>(() => {
-    try {
-      const saved = localStorage.getItem(LOCAL_RSVPS_KEY);
-      if (saved) return stripSampleEntries(JSON.parse(saved) as RsvpEntry[]);
-    } catch {
-      // ignore storage errors
-    }
-    return INITIAL_SEED_RSVPS;
-  });
+  const [rsvps, setRsvps] = useState<RsvpEntry[]>(INITIAL_SEED_RSVPS);
 
   const [guestNameParam] = useState<string>(() =>
     typeof window !== 'undefined' ? parseGuestNameFromSearch(window.location.search) : ''
@@ -141,11 +119,6 @@ export default function App() {
   function applyRealRsvps(list: RsvpEntry[], broadcast = false) {
     const realOnly = stripSampleEntries(list);
     setRsvps(realOnly);
-    try {
-      localStorage.setItem(LOCAL_RSVPS_KEY, JSON.stringify(realOnly));
-    } catch {
-      // ignore quota errors
-    }
     if (broadcast) {
       try {
         broadcastRef.current?.postMessage({ type: 'rsvps-updated', rsvps: realOnly });
@@ -181,6 +154,13 @@ export default function App() {
   useEffect(() => {
     let active = true;
     let eventSource: EventSource | null = null;
+
+    // Remove any legacy local-only RSVP cache so everyone sees strictly server data
+    try {
+      localStorage.removeItem(LEGACY_LOCAL_RSVPS_KEY);
+    } catch {
+      // ignore storage errors
+    }
 
     if (typeof BroadcastChannel !== 'undefined') {
       try {
@@ -434,19 +414,7 @@ export default function App() {
   }): Promise<boolean> {
     setIsSubmittingRsvp(true);
     setSyncNotice(null);
-    const nowIso = new Date().toISOString();
     const invitationSnapshot = buildInvitationSnapshot(config);
-    const clientKey = getOrCreateClientKey();
-    const localEntry: RsvpEntry = {
-      id: `local-${Date.now()}`,
-      guestName: payload.guestName,
-      message: payload.message,
-      status: payload.status,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-      submitterKey: clientKey,
-      invitationSnapshot,
-    };
 
     try {
       const res = await fetch('/api/rsvps', {
@@ -462,82 +430,46 @@ export default function App() {
         };
         if (Array.isArray(data.rsvps)) {
           applyRealRsvps(data.rsvps, true);
-          setIsLiveSynced(true);
         } else {
-          const saved = data.entry || localEntry;
-          setRsvps((prev) => {
-            const { list } = upsertRsvpByKey(prev, saved, clientKey);
-            try {
-              localStorage.setItem(LOCAL_RSVPS_KEY, JSON.stringify(list));
-            } catch {
-              // ignore
-            }
-            try {
-              broadcastRef.current?.postMessage({ type: 'rsvps-updated', rsvps: list });
-            } catch {
-              // ignore
-            }
-            return list;
-          });
-          setIsLiveSynced(true);
+          await refreshRsvpsNow(false);
         }
+        setIsLiveSynced(true);
         if (data.replaced) {
-          setSyncNotice('Đã cập nhật phản hồi mới nhất của bạn (mỗi IP chỉ giữ 1 lượt mới nhất).');
+          setSyncNotice('Đã cập nhật phản hồi mới nhất của bạn lên máy chủ (mỗi IP chỉ giữ 1 lượt mới nhất).');
         }
         return true;
       }
-      throw new Error('Server error');
-    } catch {
-      let wasReplaced = false;
-      setRsvps((prev) => {
-        const { list, replaced } = upsertRsvpByKey(prev, localEntry, clientKey);
-        wasReplaced = replaced;
-        try {
-          localStorage.setItem(LOCAL_RSVPS_KEY, JSON.stringify(list));
-        } catch {
-          // ignore
-        }
-        try {
-          broadcastRef.current?.postMessage({ type: 'rsvps-updated', rsvps: list });
-        } catch {
-          // ignore
-        }
-        return list;
-      });
       setIsLiveSynced(false);
-      setSyncNotice(
-        wasReplaced
-          ? 'Đã cập nhật lượt mới nhất trên máy này (bật Vercel Blob để đồng bộ chung mọi người).'
-          : 'Đã lưu tạm trên trình duyệt này (bật Vercel Blob để đồng bộ chung mọi người).'
-      );
-      return true;
+      setSyncNotice('Chưa lưu được lên máy chủ dùng chung. Vui lòng thử lại hoặc kết nối cơ sở dữ liệu cho web.');
+      return false;
+    } catch {
+      setIsLiveSynced(false);
+      setSyncNotice('Không kết nối được máy chủ để lưu xác nhận. Danh sách không lưu cục bộ trên máy cá nhân.');
+      return false;
     } finally {
       setIsSubmittingRsvp(false);
     }
   }
 
   async function handleDeleteRsvp(id: string) {
-    setRsvps((prev) => {
-      const next = prev.filter((item) => item.id !== id);
-      try {
-        localStorage.setItem(LOCAL_RSVPS_KEY, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
-      try {
-        broadcastRef.current?.postMessage({ type: 'rsvps-updated', rsvps: next });
-      } catch {
-        // ignore
-      }
-      return next;
-    });
     try {
-      const res = await fetch(`/api/rsvps?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+      let res = await fetch(`/api/rsvps?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
       if (!res.ok) {
-        await fetch(`/api/rsvps/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        res = await fetch(`/api/rsvps/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      }
+      if (res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { rsvps?: RsvpEntry[] };
+        if (Array.isArray(data.rsvps)) {
+          applyRealRsvps(data.rsvps, true);
+        } else {
+          await refreshRsvpsNow(false);
+        }
+        setIsLiveSynced(true);
+      } else {
+        setSyncNotice('Không xóa được trên máy chủ. Vui lòng thử lại sau.');
       }
     } catch {
-      // already removed locally
+      setSyncNotice('Không kết nối được máy chủ để xóa phản hồi.');
     }
   }
 

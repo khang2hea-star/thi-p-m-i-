@@ -22,11 +22,11 @@ export const DEFAULT_INVITATION_CONFIG: InvitationConfig = {
   polaroidImageUrl: '',
   polaroidCaption: 'Minh Anh',
   filmPhotos: [
-    { id: 'f1', url: '', caption: 'Áo trắng sân trường', variant: 'uniform' },
-    { id: 'f2', url: '', caption: 'Góc bàn lớp 9A1', variant: 'classroom' },
-    { id: 'f3', url: '', caption: 'Hàng phượng đỏ rực', variant: 'campus' },
-    { id: 'f4', url: '', caption: 'Nhóm bạn thân nhất', variant: 'friends' },
-    { id: 'f5', url: '', caption: 'Hoàng hôn cuối cấp', variant: 'sunset' },
+    { id: 'f1', url: '', caption: 'Cú móc bóng huyền thoại', variant: 'uniform' },
+    { id: 'f2', url: '', caption: 'Ăn mừng SIUUU đỉnh cao', variant: 'classroom' },
+    { id: 'f3', url: '', caption: 'Nâng cúp vô địch vàng', variant: 'campus' },
+    { id: 'f4', url: '', caption: 'Cú đá phạt chuẩn CR7', variant: 'friends' },
+    { id: 'f5', url: '', caption: 'Áo số 7 & giày vàng', variant: 'sunset' },
   ],
   themeAccent: 'plum',
   updatedAt: '2026-05-01T08:00:00.000Z',
@@ -121,6 +121,11 @@ export function filterRsvps(
   return entries.filter((entry) => entry.status === filter);
 }
 
+export const MAX_INLINE_POLAROID_LEN = 22000;
+export const MAX_INLINE_FILM_LEN = 6500;
+const MAX_TOKEN_LEN = 72000;
+const SAFE_DATA_IMAGE_RE = /^data:image\/(webp|jpeg|jpg|png);base64,[A-Za-z0-9+/=]+$/;
+
 export function isShareableImageUrl(url: string): boolean {
   const trimmed = url.trim();
   return (
@@ -128,6 +133,15 @@ export function isShareableImageUrl(url: string): boolean {
     trimmed.startsWith('http://') ||
     (trimmed.startsWith('/') && !trimmed.startsWith('//'))
   );
+}
+
+export function isSafeInlineDataImage(url: string, maxLen: number): boolean {
+  const trimmed = url.trim();
+  return trimmed.length <= maxLen && SAFE_DATA_IMAGE_RE.test(trimmed);
+}
+
+function isEmbeddableImage(url: string, maxInlineLen: number): boolean {
+  return isShareableImageUrl(url) || isSafeInlineDataImage(url, maxInlineLen);
 }
 
 interface CompactInvitationPayload {
@@ -174,9 +188,9 @@ function base64UrlToBytes(token: string): Uint8Array {
 }
 
 /**
- * Encodes all text, date, school, address, phone, theme, captions, and shareable http(s) image URLs
- * into a compact UTF-8 Base64URL token so shared links work across all devices even on static Vercel hosting.
- * Giant local `data:image/` blobs are excluded so Messenger/Zalo never truncate the URL.
+ * Encodes all text, date, school, address, phone, captions, shareable URLs,
+ * and compact compressed uploaded photos directly into a Base64URL hash token
+ * so friends see the real uploaded photo with zero manual https link setup.
  */
 export function encodeInvitationToToken(config: InvitationConfig): string {
   const payload: CompactInvitationPayload = {
@@ -196,7 +210,7 @@ export function encodeInvitationToToken(config: InvitationConfig): string {
     pc: config.polaroidCaption,
     fp: config.filmPhotos.map((p) => {
       const item: { c: string; u?: string } = { c: p.caption };
-      if (isShareableImageUrl(p.url)) item.u = p.url.trim();
+      if (isEmbeddableImage(p.url, MAX_INLINE_FILM_LEN)) item.u = p.url.trim();
       return item;
     }),
     ta: 'plum',
@@ -206,7 +220,9 @@ export function encodeInvitationToToken(config: InvitationConfig): string {
   if (config.titleLine1 !== DEFAULT_INVITATION_CONFIG.titleLine1) payload.t1 = config.titleLine1;
   if (config.titleLine2 !== DEFAULT_INVITATION_CONFIG.titleLine2) payload.t2 = config.titleLine2;
   if (config.englishSubtitle !== DEFAULT_INVITATION_CONFIG.englishSubtitle) payload.es = config.englishSubtitle;
-  if (isShareableImageUrl(config.polaroidImageUrl)) payload.pi = config.polaroidImageUrl.trim();
+  if (isEmbeddableImage(config.polaroidImageUrl, MAX_INLINE_POLAROID_LEN)) {
+    payload.pi = config.polaroidImageUrl.trim();
+  }
 
   const json = JSON.stringify(payload);
   const bytes = new TextEncoder().encode(json);
@@ -215,7 +231,7 @@ export function encodeInvitationToToken(config: InvitationConfig): string {
 
 /**
  * Safely decodes a shared invitation token from URL hash (`#d=...`) or query (`?d=...`).
- * Preserves shareable http(s)/relative image URLs while keeping default color (`plum`) locked.
+ * Preserves shareable URLs and compact embedded photos while keeping default color (`plum`) locked.
  * Returns null if missing or invalid/corrupted.
  */
 export function decodeInvitationFromToken(
@@ -224,7 +240,7 @@ export function decodeInvitationFromToken(
 ): InvitationConfig | null {
   try {
     const clean = token.trim();
-    if (!clean || clean.length > 16000) return null;
+    if (!clean || clean.length > MAX_TOKEN_LEN) return null;
     const bytes = base64UrlToBytes(clean);
     const json = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
     const parsed = JSON.parse(json) as Partial<CompactInvitationPayload>;
@@ -240,7 +256,10 @@ export function decodeInvitationFromToken(
       const incoming = Array.isArray(parsed.fp) ? parsed.fp[idx] : undefined;
       if (!incoming || typeof incoming !== 'object') return defaultPhoto;
       const caption = str(incoming.c, defaultPhoto.caption, 80);
-      const url = typeof incoming.u === 'string' && isShareableImageUrl(incoming.u) ? incoming.u.trim() : '';
+      const url =
+        typeof incoming.u === 'string' && isEmbeddableImage(incoming.u, MAX_INLINE_FILM_LEN)
+          ? incoming.u.trim()
+          : '';
       return {
         ...defaultPhoto,
         caption,
@@ -269,7 +288,9 @@ export function decodeInvitationFromToken(
       callButtonLabel: str(parsed.cl, `Gọi Cho ${hostName}`, 60),
       polaroidCaption: str(parsed.pc, hostName, 50),
       polaroidImageUrl:
-        typeof parsed.pi === 'string' && isShareableImageUrl(parsed.pi) ? parsed.pi.trim() : '',
+        typeof parsed.pi === 'string' && isEmbeddableImage(parsed.pi, MAX_INLINE_POLAROID_LEN)
+          ? parsed.pi.trim()
+          : '',
       filmPhotos,
       themeAccent: 'plum',
     };
@@ -314,6 +335,18 @@ export function buildPersonalizedInviteUrl(
 export function hasLocalUploadedPhotos(config: InvitationConfig): boolean {
   if (config.polaroidImageUrl.startsWith('data:image/')) return true;
   return config.filmPhotos.some((p) => p.url.startsWith('data:image/'));
+}
+
+export function hasUnsharedLargeLocalPhotos(config: InvitationConfig): boolean {
+  if (
+    config.polaroidImageUrl.startsWith('data:image/') &&
+    !isSafeInlineDataImage(config.polaroidImageUrl, MAX_INLINE_POLAROID_LEN)
+  ) {
+    return true;
+  }
+  return config.filmPhotos.some(
+    (p) => p.url.startsWith('data:image/') && !isSafeInlineDataImage(p.url, MAX_INLINE_FILM_LEN)
+  );
 }
 
 export function buildGoogleMapsSearchUrl(query: string): string {

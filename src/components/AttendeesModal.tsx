@@ -100,12 +100,12 @@ export function AttendeesModal({
                   formatRelativeVietnameseTime(selectedEntry.updatedAt || selectedEntry.createdAt, nowMs)
                 ) : (
                   <>
-                    <span className="inline-flex items-center gap-1 font-medium text-[#1e6a40]">
+                    <span className={`inline-flex items-center gap-1 font-medium ${isLiveSynced ? 'text-[#1e6a40]' : 'text-[#b45309]'}`}>
                       <span
                         className={`h-2 w-2 rounded-full ${isLiveSynced ? 'bg-[#22a45b] animate-pulse' : 'bg-[#d97706]'}`}
                         aria-hidden="true"
                       />
-                      <span>{isLiveSynced ? 'Cập nhật trực tiếp' : 'Lưu tạm trên máy'}</span>
+                      <span>{isLiveSynced ? 'Lưu trên máy chủ · trực tiếp' : 'Chưa kết nối máy chủ'}</span>
                     </span>
                     <span aria-hidden="true">·</span>
                     <span>{stats.attending} đi / {stats.declined} bận</span>
@@ -183,7 +183,7 @@ export function AttendeesModal({
             <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2.5" data-testid="attendees-list">
               {!isLiveSynced && (
                 <p className="rounded-lg bg-[#fff3e8] border border-[#f2cda9] px-3 py-2 text-[11px] leading-snug text-[#7a4218]">
-                  Để mọi người trên tất cả điện thoại cùng thấy danh sách này theo thời gian thực trên Vercel, hãy bật <strong>Storage → Blob (miễn phí)</strong> trong Vercel rồi Redeploy nhé.
+                  Danh sách này chỉ lưu trên máy chủ để mọi người cùng nhìn thấy (không lưu trên máy cá nhân). Hiện máy chủ chưa được kết nối cơ sở dữ liệu dùng chung.
                 </p>
               )}
               {visibleEntries.length === 0 ? (

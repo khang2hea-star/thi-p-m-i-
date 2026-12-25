@@ -1,7 +1,13 @@
 import React, { useState, useRef } from 'react';
 import { X, Upload, RotateCcw, Check, Lock } from 'lucide-react';
 import type { InvitationConfig } from '../types/invitation';
-import { DEFAULT_INVITATION_CONFIG, THEME_ACCENT_PALETTE, sanitizePhoneHref } from '../utils/invitation';
+import {
+  DEFAULT_INVITATION_CONFIG,
+  MAX_INLINE_FILM_LEN,
+  MAX_INLINE_POLAROID_LEN,
+  THEME_ACCENT_PALETTE,
+  sanitizePhoneHref,
+} from '../utils/invitation';
 
 interface EditorDrawerProps {
   open: boolean;
@@ -14,30 +20,57 @@ interface EditorDrawerProps {
 }
 
 /** Compress uploaded photos in-browser so they fit cleanly in storage without huge payloads */
-function resizeImageToDataUrl(file: File, maxWidth = 960, quality = 0.82): Promise<string> {
+function loadImageFromFile(file: File): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
-      img.onload = () => {
-        const scale = Math.min(1, maxWidth / img.width);
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('Không thể xử lý ảnh'));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', quality));
-      };
+      img.onload = () => resolve(img);
       img.onerror = () => reject(new Error('Tệp ảnh không hợp lệ'));
       img.src = String(reader.result);
     };
     reader.onerror = () => reject(new Error('Không thể đọc tệp ảnh'));
     reader.readAsDataURL(file);
   });
+}
+
+function drawScaled(img: HTMLImageElement, maxWidth: number, mime: string, quality: number): string {
+  const scale = Math.min(1, maxWidth / img.width);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(img.width * scale));
+  canvas.height = Math.max(1, Math.round(img.height * scale));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Không thể xử lý ảnh');
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL(mime, quality);
+}
+
+async function resizeImageToDataUrl(file: File, maxWidth = 960, quality = 0.82): Promise<string> {
+  const img = await loadImageFromFile(file);
+  return drawScaled(img, maxWidth, 'image/jpeg', quality);
+}
+
+/**
+ * Automatically shrinks an uploaded photo into a crisp compact WebP/JPEG data URL
+ * so it travels directly inside the share link when no cloud storage is attached.
+ */
+async function compressForShareLink(file: File, maxDataUrlLen: number, isPolaroid: boolean): Promise<string> {
+  const img = await loadImageFromFile(file);
+  const widths = isPolaroid ? [360, 300, 250, 210, 180] : [200, 160, 130, 110];
+  const qualities = [0.72, 0.58, 0.46, 0.36, 0.28];
+  const formats: Array<'image/webp' | 'image/jpeg'> = ['image/webp', 'image/jpeg'];
+
+  for (const width of widths) {
+    for (const quality of qualities) {
+      for (const mime of formats) {
+        const candidate = drawScaled(img, width, mime, quality);
+        if (candidate.startsWith(`data:${mime};base64,`) && candidate.length <= maxDataUrlLen) {
+          return candidate;
+        }
+      }
+    }
+  }
+  return drawScaled(img, widths[widths.length - 1], 'image/jpeg', 0.24);
 }
 
 export function EditorDrawer({
@@ -100,13 +133,18 @@ export function EditorDrawer({
     try {
       const dataUrl = await resizeImageToDataUrl(file, 840, 0.84);
       const uploaded = await uploadPhotoToServer(dataUrl);
-      setDraft((prev) => ({ ...prev, polaroidImageUrl: uploaded.url }));
       if (uploaded.shared) {
-        setUploadNotice('Đã tải ảnh lên thành công! Bấm "Lưu thiệp" rồi gửi link là bạn bè cũng thấy ảnh này.');
-      } else if (uploaded.needsStorage) {
-        setUploadError('Để lưu ảnh cho mọi người cùng xem trên Vercel, hãy bật Storage → Blob (miễn phí) trong trang Vercel rồi Redeploy — hoặc dán link ảnh https://... bên dưới.');
+        setDraft((prev) => ({ ...prev, polaroidImageUrl: uploaded.url }));
+        setUploadNotice('Đã tải ảnh lên thành công! Bấm "Lưu thiệp" rồi gửi link là bạn bè cũng thấy ảnh thật.');
       } else {
-        setUploadError('Ảnh đang lưu tạm trên máy này vì chưa kết nối được kho lưu ảnh online.');
+        // Zero-config direct share: automatically pack a crisp compact WebP/JPEG straight into the invite link!
+        const compact = await compressForShareLink(file, MAX_INLINE_POLAROID_LEN - 500, true);
+        setDraft((prev) => ({ ...prev, polaroidImageUrl: compact }));
+        if (compact.length <= MAX_INLINE_POLAROID_LEN) {
+          setUploadNotice('Đã gắn ảnh trực tiếp vào thiệp! Bấm "Lưu thiệp" rồi chép link gửi bạn bè là thấy ngay ảnh thật.');
+        } else {
+          setUploadError('Ảnh này hơi nặng, bạn thử chọn tấm ảnh nhẹ hơn hoặc cắt nhỏ bớt nha.');
+        }
       }
     } catch {
       setUploadError('Không đọc được ảnh này, bạn thử chọn tệp JPG hoặc PNG nhé.');
@@ -125,16 +163,23 @@ export function EditorDrawer({
     try {
       const dataUrl = await resizeImageToDataUrl(file, 640, 0.8);
       const uploaded = await uploadPhotoToServer(dataUrl);
-      setDraft((prev) => {
-        const nextPhotos = prev.filmPhotos.map((p, i) => (i === index ? { ...p, url: uploaded.url } : p));
-        return { ...prev, filmPhotos: nextPhotos };
-      });
       if (uploaded.shared) {
-        setUploadNotice('Đã tải ảnh lên thành công! Bấm "Lưu thiệp" rồi gửi link là bạn bè cũng thấy ảnh này.');
-      } else if (uploaded.needsStorage) {
-        setUploadError('Để lưu ảnh cho mọi người cùng xem trên Vercel, hãy bật Storage → Blob (miễn phí) trong trang Vercel rồi Redeploy — hoặc dán link ảnh https://... bên dưới.');
+        setDraft((prev) => ({
+          ...prev,
+          filmPhotos: prev.filmPhotos.map((p, i) => (i === index ? { ...p, url: uploaded.url } : p)),
+        }));
+        setUploadNotice('Đã tải ảnh lên thành công! Bấm "Lưu thiệp" rồi gửi link là bạn bè cũng thấy ảnh thật.');
       } else {
-        setUploadError('Ảnh đang lưu tạm trên máy này vì chưa kết nối được kho lưu ảnh online.');
+        const compact = await compressForShareLink(file, MAX_INLINE_FILM_LEN - 300, false);
+        setDraft((prev) => ({
+          ...prev,
+          filmPhotos: prev.filmPhotos.map((p, i) => (i === index ? { ...p, url: compact } : p)),
+        }));
+        if (compact.length <= MAX_INLINE_FILM_LEN) {
+          setUploadNotice('Đã gắn ảnh trực tiếp vào cuộn phim! Bấm "Lưu thiệp" rồi chép link gửi bạn bè là thấy ngay.');
+        } else {
+          setUploadError('Ảnh này hơi nặng, bạn thử chọn tấm ảnh khác nhẹ hơn nha.');
+        }
       }
     } catch {
       setUploadError('Không đọc được ảnh này, bạn thử chọn tệp JPG hoặc PNG nhé.');
@@ -416,7 +461,7 @@ export function EditorDrawer({
                   <div className="flex-1 space-y-1.5">
                     <label className="inline-flex items-center gap-1.5 min-h-[38px] rounded-lg bg-[#f6e8f1] px-3 text-xs font-semibold text-[#4a2243] hover:bg-[#edd4e4] cursor-pointer">
                       <Upload className="h-3.5 w-3.5" />
-                      <span>{uploadingSlot === 'polaroid' ? 'Đang tải lên...' : 'Tải ảnh lên'}</span>
+                      <span>{uploadingSlot === 'polaroid' ? 'Đang gắn ảnh...' : 'Tải ảnh lên từ máy'}</span>
                       <input
                         type="file"
                         accept="image/*"
@@ -425,6 +470,9 @@ export function EditorDrawer({
                         className="sr-only"
                       />
                     </label>
+                    <p className="text-[11px] text-[#7c4d71]">
+                      Tự động nén & gắn sẵn vào link gửi bạn bè!
+                    </p>
                     {draft.polaroidImageUrl && (
                       <button
                         type="button"
@@ -436,19 +484,19 @@ export function EditorDrawer({
                     )}
                   </div>
                 </div>
-                <div>
-                  <label htmlFor="ed-polaroid-url" className="block text-[11px] font-medium text-[#6f3f64] mb-1">
-                    Hoặc dán link ảnh (`https://...`) để bạn bè mở link cũng thấy:
-                  </label>
+                <details className="pt-1">
+                  <summary className="text-[11px] font-medium text-[#8c527a] cursor-pointer select-none">
+                    Tùy chọn nâng cao: dán link ảnh có sẵn
+                  </summary>
                   <input
                     id="ed-polaroid-url"
                     type="url"
                     value={draft.polaroidImageUrl.startsWith('data:') ? '' : draft.polaroidImageUrl}
                     onChange={(e) => setDraft((prev) => ({ ...prev, polaroidImageUrl: e.target.value }))}
-                    placeholder="https://i.imgur.com/..."
-                    className="w-full min-h-[36px] rounded-lg border border-[#e3c3d4] bg-[#fffafd] px-2.5 text-xs text-[#3a1935]"
+                    placeholder="https://..."
+                    className="mt-1.5 w-full min-h-[34px] rounded-lg border border-[#e3c3d4] bg-[#fffafd] px-2.5 text-xs text-[#3a1935]"
                   />
-                </div>
+                </details>
               </div>
 
               <div className="space-y-2.5">
@@ -483,7 +531,7 @@ export function EditorDrawer({
                         <div className="flex items-center gap-3">
                           <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5a2a51] hover:underline cursor-pointer">
                             <Upload className="h-3 w-3" />
-                            <span>{uploadingSlot === `film-${index}` ? 'Đang tải...' : 'Đổi ảnh'}</span>
+                            <span>{uploadingSlot === `film-${index}` ? 'Đang gắn...' : 'Chọn ảnh từ máy'}</span>
                             <input
                               type="file"
                               accept="image/*"
@@ -509,20 +557,6 @@ export function EditorDrawer({
                         </div>
                       </div>
                     </div>
-                    <input
-                      type="url"
-                      aria-label={`Link ảnh khung ${index + 1}`}
-                      value={photo.url.startsWith('data:') ? '' : photo.url}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setDraft((prev) => ({
-                          ...prev,
-                          filmPhotos: prev.filmPhotos.map((p, i) => (i === index ? { ...p, url: val } : p)),
-                        }));
-                      }}
-                      placeholder="Hoặc dán link ảnh https://..."
-                      className="w-full min-h-[32px] rounded border border-[#e6cad9] bg-[#fffafd] px-2 text-[11px] text-[#3a1935]"
-                    />
                   </div>
                 ))}
               </div>

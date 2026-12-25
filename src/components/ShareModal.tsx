@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { X, Copy, Check, AlertCircle } from 'lucide-react';
 import type { InvitationConfig } from '../types/invitation';
-import { buildPersonalizedInviteUrl, hasLocalUploadedPhotos } from '../utils/invitation';
+import { buildPersonalizedInviteUrl, hasUnsharedLargeLocalPhotos } from '../utils/invitation';
 import { PolaroidDefaultIllustration } from './YearbookIllustrations';
 
 interface ShareModalProps {
@@ -19,7 +19,7 @@ export function ShareModal({ open, config, accentPrimary, onClose }: ShareModalP
 
   const baseUrl = typeof window !== 'undefined' ? window.location.origin + window.location.pathname : '';
   const shareUrl = buildPersonalizedInviteUrl(baseUrl, friendName, config);
-  const usingLocalFiles = hasLocalUploadedPhotos(config);
+  const hasTooLargeLocalPhoto = hasUnsharedLargeLocalPhotos(config);
 
   async function handleCopy() {
     try {
@@ -92,17 +92,17 @@ export function ShareModal({ open, config, accentPrimary, onClose }: ShareModalP
 
         {/* Synced status note */}
         <p className="mb-2.5 flex items-start gap-1.5 text-xs text-[#4f2d49]">
-          <Check className="h-3.5 w-3.5 text-[#b63c71] shrink-0 mt-0.5" />
+          <Check className="h-3.5 w-3.5 text-[#1f8a4e] shrink-0 mt-0.5" />
           <span>
-            Link dưới đây đã <strong>gói sẵn toàn bộ nội dung bạn đã sửa</strong> (tên, lớp, trường, ngày giờ, địa chỉ, SĐT & lời nhắn) — gửi sang máy khác sẽ giữ nguyên!
+            Link dưới đây đã <strong>gói sẵn ảnh bạn tải lên từ máy & toàn bộ nội dung đã sửa</strong> — không cần tạo link https://, gửi cho bạn bè là thấy ngay!
           </span>
         </p>
 
-        {usingLocalFiles && (
+        {hasTooLargeLocalPhoto && (
           <div className="mb-3 flex items-start gap-2 rounded-lg bg-[#fff3e8] border border-[#f2cda9] px-3 py-2 text-[11px] leading-snug text-[#7a4218]">
             <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-[#c76a22]" />
             <span>
-              Ảnh bạn tải trực tiếp từ máy chỉ hiện trên thiết bị này. Để bạn bè cũng thấy ảnh thật, hãy dán <strong>link ảnh (`https://...`)</strong> trong mục <strong>Chỉnh sửa → Hình ảnh</strong> (hoặc bật Storage → Blob trên Vercel nhé).
+              Có tấm ảnh cũ dung lượng hơi lớn nên chưa gắn vào link được. Bạn vào <strong>Chỉnh sửa → Hình ảnh</strong> chọn lại ảnh đó một lần là web tự nén gắn vào link luôn nhé!
             </span>
           </div>
         )}
