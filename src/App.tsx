@@ -11,7 +11,9 @@ import {
   decodeInvitationFromToken,
   encodeInvitationToToken,
   extractInvitationTokenFromLocation,
+  isDefaultInvitationConfig,
   parseGuestNameFromSearch,
+  parseInviteIdFromSearch,
   sanitizePhoneHref,
 } from './utils/invitation';
 import {
@@ -35,10 +37,14 @@ import { ShareModal } from './components/ShareModal';
 import { PhotoLightbox } from './components/PhotoLightbox';
 import { AttendeesModal } from './components/AttendeesModal';
 import {
+  clearSavedMyInviteId,
   deleteServerRsvpFromFirestore,
   fetchServerRsvpsOnce,
+  getSavedMyInviteId,
+  loadShortInviteFromFirestore,
   resolveServerSubmitterKey,
   saveServerRsvpToFirestore,
+  saveShortInviteToFirestore,
   subscribeToServerRsvps,
 } from './firebase';
 
@@ -74,6 +80,11 @@ function readInitialConfig(): InvitationConfig {
     } catch {
       // ignore storage errors
     }
+    const urlInviteId = parseInviteIdFromSearch(window.location.search);
+    if (urlInviteId) {
+      // Wait for Firestore hydration of ?i=<urlInviteId> rather than flashing stale local edits
+      return DEFAULT_INVITATION_CONFIG;
+    }
     const token = extractInvitationTokenFromLocation(window.location.search, window.location.hash);
     if (token) {
       const fromUrl = decodeInvitationFromToken(token);
@@ -91,11 +102,43 @@ function readInitialConfig(): InvitationConfig {
   return DEFAULT_INVITATION_CONFIG;
 }
 
+function updateAddressBarWithShortId(shortId: string | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    params.delete('d');
+    if (shortId) {
+      params.set('i', shortId);
+    } else {
+      params.delete('i');
+    }
+    const query = params.toString();
+    const nextUrl = `${window.location.pathname}${query ? `?${query}` : ''}`;
+    window.history.replaceState(null, '', nextUrl);
+  } catch {
+    // ignore history errors
+  }
+}
+
 export default function App() {
+  const [urlInviteId] = useState<string>(() =>
+    typeof window !== 'undefined' ? parseInviteIdFromSearch(window.location.search) : ''
+  );
+
   const [hasUrlConfig] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
+    if (parseInviteIdFromSearch(window.location.search)) return true;
     const token = extractInvitationTokenFromLocation(window.location.search, window.location.hash);
     return Boolean(token && decodeInvitationFromToken(token));
+  });
+
+  const [activeShortInviteId, setActiveShortInviteId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const fromUrl = parseInviteIdFromSearch(window.location.search);
+    if (fromUrl) return fromUrl;
+    const token = extractInvitationTokenFromLocation(window.location.search, window.location.hash);
+    if (token && decodeInvitationFromToken(token)) return null;
+    return getSavedMyInviteId();
   });
 
   const [config, setConfig] = useState<InvitationConfig>(readInitialConfig);
@@ -115,6 +158,7 @@ export default function App() {
   const [isMusicPlaying, setIsMusicPlaying] = useState(false);
   const [userManuallyPaused, setUserManuallyPaused] = useState(false);
   const [isSavingConfig, setIsSavingConfig] = useState(false);
+  const [isEnsuringShortLink, setIsEnsuringShortLink] = useState(false);
   const [isSubmittingRsvp, setIsSubmittingRsvp] = useState(false);
   const [isLiveSynced, setIsLiveSynced] = useState(false);
   const [isRefreshingRsvps, setIsRefreshingRsvps] = useState(false);
@@ -122,6 +166,7 @@ export default function App() {
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const userPausedRef = useRef(false);
+  const ensureShortPromiseRef = useRef<Promise<string | null> | null>(null);
 
   async function refreshRsvpsNow(showSpinner = false) {
     if (showSpinner) setIsRefreshingRsvps(true);
@@ -162,6 +207,17 @@ export default function App() {
     );
 
     async function loadInitialConfig() {
+      if (urlInviteId) {
+        try {
+          const fromShortId = await loadShortInviteFromFirestore(urlInviteId);
+          if (active && fromShortId) {
+            setConfig(enforceLockedColor(fromShortId));
+            return;
+          }
+        } catch {
+          // ignore and fall through cleanly
+        }
+      }
       try {
         const res = await fetch('/api/state', { cache: 'no-store' });
         if (!res.ok) return;
@@ -188,7 +244,7 @@ export default function App() {
       active = false;
       unsubscribe();
     };
-  }, [hasUrlConfig]);
+  }, [hasUrlConfig, urlInviteId]);
 
   // Auto-play background MP3 at full volume with synchronous user-gesture unlock for mobile Safari/Chrome
   useEffect(() => {
@@ -282,6 +338,32 @@ export default function App() {
     setEditorOpen(true);
   }
 
+  async function ensureShortLinkForConfig(targetConfig: InvitationConfig, preferredId?: string | null): Promise<string | null> {
+    const locked = enforceLockedColor(targetConfig);
+    if (isDefaultInvitationConfig(locked)) {
+      return null;
+    }
+    if (ensureShortPromiseRef.current) {
+      return ensureShortPromiseRef.current;
+    }
+    const promise = (async () => {
+      setIsEnsuringShortLink(true);
+      try {
+        const shortId = await saveShortInviteToFirestore(locked, preferredId ?? activeShortInviteId);
+        setActiveShortInviteId(shortId);
+        updateAddressBarWithShortId(shortId);
+        return shortId;
+      } catch {
+        return null;
+      } finally {
+        setIsEnsuringShortLink(false);
+        ensureShortPromiseRef.current = null;
+      }
+    })();
+    ensureShortPromiseRef.current = promise;
+    return promise;
+  }
+
   async function handleSaveConfig(nextConfig: InvitationConfig) {
     const locked = enforceLockedColor(nextConfig);
     setIsSavingConfig(true);
@@ -291,14 +373,25 @@ export default function App() {
     } catch {
       // ignore quota
     }
-    // Always sync edited details into URL hash so even copying the address bar works across devices on Vercel!
-    try {
-      const token = encodeInvitationToToken(locked);
-      const nextUrl = `${window.location.pathname}${window.location.search}#d=${token}`;
-      window.history.replaceState(null, '', nextUrl);
-    } catch {
-      // ignore history errors
+
+    if (isDefaultInvitationConfig(locked)) {
+      setActiveShortInviteId(null);
+      clearSavedMyInviteId();
+      updateAddressBarWithShortId(null);
+    } else {
+      const shortId = await ensureShortLinkForConfig(locked, activeShortInviteId);
+      if (!shortId) {
+        // Offline fallback: preserve edits in hash only if Firestore is unreachable
+        try {
+          const token = encodeInvitationToToken(locked);
+          const nextUrl = `${window.location.pathname}${window.location.search}#d=${token}`;
+          window.history.replaceState(null, '', nextUrl);
+        } catch {
+          // ignore history errors
+        }
+      }
     }
+
     try {
       const res = await fetch('/api/invitation', {
         method: 'PUT',
@@ -310,7 +403,7 @@ export default function App() {
         if (data.invitation) setConfig(enforceLockedColor(data.invitation));
       }
     } catch {
-      // fallback already saved in URL hash & localStorage
+      // short invite already saved on Firestore & localStorage
     } finally {
       setIsSavingConfig(false);
     }
@@ -318,16 +411,14 @@ export default function App() {
 
   async function handleResetDefaults() {
     setConfig(DEFAULT_INVITATION_CONFIG);
+    setActiveShortInviteId(null);
+    clearSavedMyInviteId();
     try {
       localStorage.setItem(LOCAL_CONFIG_KEY, JSON.stringify(DEFAULT_INVITATION_CONFIG));
     } catch {
       // ignore
     }
-    try {
-      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
-    } catch {
-      // ignore
-    }
+    updateAddressBarWithShortId(null);
     try {
       const res = await fetch('/api/invitation/reset', { method: 'POST' });
       if (res.ok) {
@@ -819,7 +910,10 @@ export default function App() {
       <ShareModal
         open={shareOpen}
         config={config}
+        shortInviteId={activeShortInviteId}
+        isEnsuringShortLink={isEnsuringShortLink}
         accentPrimary={palette.primary}
+        onEnsureShortLink={() => ensureShortLinkForConfig(config, activeShortInviteId)}
         onClose={() => setShareOpen(false)}
       />
 

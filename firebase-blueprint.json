@@ -72,12 +72,71 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "InvitationInvite": {
+      "title": "InvitationInvite",
+      "description": "Customized yearbook invitation saved under a short shareable ID so invite links stay short even with custom photos.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerKey": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eyebrow": { "type": "string", "maxLength": 40 },
+        "titleLine1": { "type": "string", "maxLength": 60 },
+        "titleLine2": { "type": "string", "maxLength": 60 },
+        "englishSubtitle": { "type": "string", "maxLength": 60 },
+        "hostName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "classNameLabel": { "type": "string", "maxLength": 40 },
+        "schoolName": { "type": "string", "maxLength": 120 },
+        "addressText": { "type": "string", "maxLength": 200 },
+        "mapQuery": { "type": "string", "maxLength": 200 },
+        "monthLabel": { "type": "string", "maxLength": 24 },
+        "dayNumber": { "type": "string", "maxLength": 8 },
+        "weekdayLabel": { "type": "string", "maxLength": 24 },
+        "timeLabel": { "type": "string", "maxLength": 24 },
+        "quote": { "type": "string", "maxLength": 220 },
+        "phoneDisplay": { "type": "string", "maxLength": 25 },
+        "callButtonLabel": { "type": "string", "maxLength": 60 },
+        "polaroidCaption": { "type": "string", "maxLength": 50 },
+        "polaroidImageUrl": { "type": "string", "maxLength": 250000 },
+        "filmPhotos": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerKey",
+        "eyebrow",
+        "titleLine1",
+        "titleLine2",
+        "englishSubtitle",
+        "hostName",
+        "classNameLabel",
+        "schoolName",
+        "addressText",
+        "mapQuery",
+        "monthLabel",
+        "dayNumber",
+        "weekdayLabel",
+        "timeLabel",
+        "quote",
+        "phoneDisplay",
+        "callButtonLabel",
+        "polaroidCaption",
+        "polaroidImageUrl",
+        "filmPhotos",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/rsvps/{rsvpId}": {
       "schema": { "$ref": "#/entities/RsvpEntry" },
       "description": "Shared real-time attendee list stored in Firestore so all visitors see live updates across every device, with 1 newest entry per hashed IP."
+    },
+    "/invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/InvitationInvite" },
+      "description": "Short-ID stored invitation configs (?i=<inviteId>) enabling compact share links across all devices."
     }
   }
 }

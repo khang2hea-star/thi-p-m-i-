@@ -45,32 +45,35 @@ function drawScaled(img: HTMLImageElement, maxWidth: number, mime: string, quali
   return canvas.toDataURL(mime, quality);
 }
 
-async function resizeImageToDataUrl(file: File, maxWidth = 960, quality = 0.82): Promise<string> {
+async function resizeImageToDataUrl(
+  file: File,
+  maxWidth = 960,
+  quality = 0.82
+): Promise<{ dataUrl: string; img: HTMLImageElement }> {
   const img = await loadImageFromFile(file);
-  return drawScaled(img, maxWidth, 'image/jpeg', quality);
+  return {
+    dataUrl: drawScaled(img, maxWidth, 'image/jpeg', quality),
+    img,
+  };
 }
 
 /**
  * Automatically shrinks an uploaded photo into a crisp compact WebP/JPEG data URL
- * so it travels directly inside the share link when no cloud storage is attached.
+ * so it saves cleanly in short links and works offline as a fallback.
  */
-async function compressForShareLink(file: File, maxDataUrlLen: number, isPolaroid: boolean): Promise<string> {
-  const img = await loadImageFromFile(file);
-  const widths = isPolaroid ? [360, 300, 250, 210, 180] : [200, 160, 130, 110];
-  const qualities = [0.72, 0.58, 0.46, 0.36, 0.28];
-  const formats: Array<'image/webp' | 'image/jpeg'> = ['image/webp', 'image/jpeg'];
+function compressForShareLink(img: HTMLImageElement, maxDataUrlLen: number, isPolaroid: boolean): string {
+  const widths = isPolaroid ? [320, 240, 180] : [180, 140, 110];
+  const qualities = [0.64, 0.4];
 
   for (const width of widths) {
     for (const quality of qualities) {
-      for (const mime of formats) {
-        const candidate = drawScaled(img, width, mime, quality);
-        if (candidate.startsWith(`data:${mime};base64,`) && candidate.length <= maxDataUrlLen) {
-          return candidate;
-        }
+      const candidate = drawScaled(img, width, 'image/webp', quality);
+      if (candidate.startsWith('data:image/webp;base64,') && candidate.length <= maxDataUrlLen) {
+        return candidate;
       }
     }
   }
-  return drawScaled(img, widths[widths.length - 1], 'image/jpeg', 0.24);
+  return drawScaled(img, widths[widths.length - 1], 'image/jpeg', 0.3);
 }
 
 export function EditorDrawer({
@@ -131,17 +134,16 @@ export function EditorDrawer({
     setUploadNotice(null);
     setUploadingSlot('polaroid');
     try {
-      const dataUrl = await resizeImageToDataUrl(file, 840, 0.84);
+      const { dataUrl, img } = await resizeImageToDataUrl(file, 840, 0.84);
       const uploaded = await uploadPhotoToServer(dataUrl);
       if (uploaded.shared) {
         setDraft((prev) => ({ ...prev, polaroidImageUrl: uploaded.url }));
         setUploadNotice('Đã tải ảnh lên thành công! Bấm "Lưu thiệp" rồi gửi link là bạn bè cũng thấy ảnh thật.');
       } else {
-        // Zero-config direct share: automatically pack a crisp compact WebP/JPEG straight into the invite link!
-        const compact = await compressForShareLink(file, MAX_INLINE_POLAROID_LEN - 500, true);
+        const compact = compressForShareLink(img, MAX_INLINE_POLAROID_LEN - 500, true);
         setDraft((prev) => ({ ...prev, polaroidImageUrl: compact }));
         if (compact.length <= MAX_INLINE_POLAROID_LEN) {
-          setUploadNotice('Đã gắn ảnh trực tiếp vào thiệp! Bấm "Lưu thiệp" rồi chép link gửi bạn bè là thấy ngay ảnh thật.');
+          setUploadNotice('Đã gắn ảnh vào thiệp! Bấm "Lưu thiệp" rồi chép link ngắn gửi bạn bè là thấy ngay ảnh thật.');
         } else {
           setUploadError('Ảnh này hơi nặng, bạn thử chọn tấm ảnh nhẹ hơn hoặc cắt nhỏ bớt nha.');
         }
@@ -161,7 +163,7 @@ export function EditorDrawer({
     setUploadNotice(null);
     setUploadingSlot(`film-${index}`);
     try {
-      const dataUrl = await resizeImageToDataUrl(file, 640, 0.8);
+      const { dataUrl, img } = await resizeImageToDataUrl(file, 640, 0.8);
       const uploaded = await uploadPhotoToServer(dataUrl);
       if (uploaded.shared) {
         setDraft((prev) => ({
@@ -170,13 +172,13 @@ export function EditorDrawer({
         }));
         setUploadNotice('Đã tải ảnh lên thành công! Bấm "Lưu thiệp" rồi gửi link là bạn bè cũng thấy ảnh thật.');
       } else {
-        const compact = await compressForShareLink(file, MAX_INLINE_FILM_LEN - 300, false);
+        const compact = compressForShareLink(img, MAX_INLINE_FILM_LEN - 300, false);
         setDraft((prev) => ({
           ...prev,
           filmPhotos: prev.filmPhotos.map((p, i) => (i === index ? { ...p, url: compact } : p)),
         }));
         if (compact.length <= MAX_INLINE_FILM_LEN) {
-          setUploadNotice('Đã gắn ảnh trực tiếp vào cuộn phim! Bấm "Lưu thiệp" rồi chép link gửi bạn bè là thấy ngay.');
+          setUploadNotice('Đã gắn ảnh vào cuộn phim! Bấm "Lưu thiệp" rồi chép link ngắn gửi bạn bè là thấy ngay.');
         } else {
           setUploadError('Ảnh này hơi nặng, bạn thử chọn tấm ảnh khác nhẹ hơn nha.');
         }

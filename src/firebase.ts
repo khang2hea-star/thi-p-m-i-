@@ -18,7 +18,8 @@ import {
   where,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
-import type { AttendanceStatus, InvitationSnapshot, RsvpEntry } from './types/invitation';
+import type { AttendanceStatus, InvitationConfig, InvitationSnapshot, RsvpEntry } from './types/invitation';
+import { DEFAULT_INVITATION_CONFIG, sanitizePhoneHref } from './utils/invitation';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -264,5 +265,220 @@ export async function deleteServerRsvpFromFirestore(id: string): Promise<void> {
     await deleteDoc(doc(db, RSVPS_COLLECTION, id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, docPath);
+  }
+}
+
+const INVITES_COLLECTION = 'invites';
+const OWNER_KEY_STORAGE = 'ky-yeu-owner-key-v1';
+const MY_INVITE_ID_STORAGE = 'ky-yeu-my-invite-id-v1';
+const SHORT_ID_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789';
+
+function randomShortChars(length: number): string {
+  let result = '';
+  const buf = new Uint8Array(length);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(buf);
+  } else {
+    for (let i = 0; i < length; i += 1) {
+      buf[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  for (let i = 0; i < length; i += 1) {
+    result += SHORT_ID_CHARS[buf[i] % SHORT_ID_CHARS.length];
+  }
+  return result;
+}
+
+function getOrCreateInviteOwnerKey(): string {
+  try {
+    const existing = localStorage.getItem(OWNER_KEY_STORAGE);
+    if (existing && /^[a-zA-Z0-9_-]{3,64}$/.test(existing)) {
+      return existing;
+    }
+    const created = `ok_${randomShortChars(16)}`;
+    localStorage.setItem(OWNER_KEY_STORAGE, created);
+    return created;
+  } catch {
+    return `ok_${randomShortChars(16)}`;
+  }
+}
+
+export function getSavedMyInviteId(): string | null {
+  try {
+    const saved = localStorage.getItem(MY_INVITE_ID_STORAGE);
+    return saved && /^[a-zA-Z0-9_-]{3,32}$/.test(saved) ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearSavedMyInviteId(): void {
+  try {
+    localStorage.removeItem(MY_INVITE_ID_STORAGE);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function sanitizeInviteDocFields(config: InvitationConfig) {
+  const cleanStr = (val: unknown, fallback: string, maxLen: number) =>
+    typeof val === 'string' ? val.trim().slice(0, maxLen) : fallback.slice(0, maxLen);
+
+  const hostName = cleanStr(config.hostName, DEFAULT_INVITATION_CONFIG.hostName, 50) || DEFAULT_INVITATION_CONFIG.hostName;
+  const rawPolaroid = typeof config.polaroidImageUrl === 'string' ? config.polaroidImageUrl.trim() : '';
+  const polaroidImageUrl = rawPolaroid.length <= 240000 ? rawPolaroid : '';
+
+  const filmPhotos = DEFAULT_INVITATION_CONFIG.filmPhotos.map((def, idx) => {
+    const incoming = Array.isArray(config.filmPhotos) ? config.filmPhotos[idx] : undefined;
+    const rawUrl = incoming && typeof incoming.url === 'string' ? incoming.url.trim() : '';
+    const safeUrl = rawUrl.length <= 78000 ? rawUrl : '';
+    const caption = incoming ? cleanStr(incoming.caption, def.caption, 80) : def.caption;
+    return {
+      id: def.id,
+      url: safeUrl,
+      caption,
+      variant: def.variant,
+    };
+  });
+
+  return {
+    eyebrow: cleanStr(config.eyebrow, DEFAULT_INVITATION_CONFIG.eyebrow, 40),
+    titleLine1: cleanStr(config.titleLine1, DEFAULT_INVITATION_CONFIG.titleLine1, 60),
+    titleLine2: cleanStr(config.titleLine2, DEFAULT_INVITATION_CONFIG.titleLine2, 60),
+    englishSubtitle: cleanStr(config.englishSubtitle, DEFAULT_INVITATION_CONFIG.englishSubtitle, 60),
+    hostName,
+    classNameLabel: cleanStr(config.classNameLabel, DEFAULT_INVITATION_CONFIG.classNameLabel, 40),
+    schoolName: cleanStr(config.schoolName, DEFAULT_INVITATION_CONFIG.schoolName, 120),
+    addressText: cleanStr(config.addressText, DEFAULT_INVITATION_CONFIG.addressText, 200),
+    mapQuery: cleanStr(config.mapQuery, DEFAULT_INVITATION_CONFIG.mapQuery, 200),
+    monthLabel: cleanStr(config.monthLabel, DEFAULT_INVITATION_CONFIG.monthLabel, 24),
+    dayNumber: cleanStr(config.dayNumber, DEFAULT_INVITATION_CONFIG.dayNumber, 8),
+    weekdayLabel: cleanStr(config.weekdayLabel, DEFAULT_INVITATION_CONFIG.weekdayLabel, 24),
+    timeLabel: cleanStr(config.timeLabel, DEFAULT_INVITATION_CONFIG.timeLabel, 24),
+    quote: cleanStr(config.quote, DEFAULT_INVITATION_CONFIG.quote, 220),
+    phoneDisplay: cleanStr(config.phoneDisplay, DEFAULT_INVITATION_CONFIG.phoneDisplay, 25),
+    callButtonLabel: cleanStr(config.callButtonLabel, `Gọi Cho ${hostName}`, 60),
+    polaroidCaption: cleanStr(config.polaroidCaption, hostName, 50),
+    polaroidImageUrl,
+    filmPhotos,
+  };
+}
+
+export async function saveShortInviteToFirestore(
+  config: InvitationConfig,
+  preferredInviteId?: string | null
+): Promise<string> {
+  const ownerKey = getOrCreateInviteOwnerKey();
+  const fields = sanitizeInviteDocFields(config);
+  const candidateId =
+    (preferredInviteId && /^[a-zA-Z0-9_-]{3,32}$/.test(preferredInviteId) ? preferredInviteId : null) ||
+    getSavedMyInviteId();
+
+  if (candidateId) {
+    const candidatePath = `${INVITES_COLLECTION}/${candidateId}`;
+    const candidateRef = doc(db, INVITES_COLLECTION, candidateId);
+    let snapExists = false;
+    let sameOwner = false;
+    try {
+      const snap = await getDoc(candidateRef);
+      snapExists = snap.exists();
+      sameOwner = snapExists && snap.data()?.ownerKey === ownerKey;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, candidatePath);
+    }
+
+    if (snapExists && sameOwner) {
+      try {
+        await updateDoc(candidateRef, {
+          ...fields,
+          updatedAt: serverTimestamp(),
+        });
+        try {
+          localStorage.setItem(MY_INVITE_ID_STORAGE, candidateId);
+        } catch {
+          // ignore storage errors
+        }
+        return candidateId;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, candidatePath);
+      }
+    }
+  }
+
+  const newId = randomShortChars(8);
+  const docPath = `${INVITES_COLLECTION}/${newId}`;
+  try {
+    await setDoc(doc(db, INVITES_COLLECTION, newId), {
+      id: newId,
+      ownerKey,
+      ...fields,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    try {
+      localStorage.setItem(MY_INVITE_ID_STORAGE, newId);
+    } catch {
+      // ignore storage errors
+    }
+    return newId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, docPath);
+  }
+}
+
+export async function loadShortInviteFromFirestore(inviteId: string): Promise<InvitationConfig | null> {
+  const cleanId = inviteId.trim();
+  if (!/^[a-zA-Z0-9_-]{3,32}$/.test(cleanId)) {
+    return null;
+  }
+  const docPath = `${INVITES_COLLECTION}/${cleanId}`;
+  try {
+    const snap = await getDoc(doc(db, INVITES_COLLECTION, cleanId));
+    if (!snap.exists()) return null;
+    const data = snap.data() as Record<string, unknown>;
+    const str = (key: string, fallback: string, max: number) =>
+      typeof data[key] === 'string' ? (data[key] as string).slice(0, max) : fallback;
+
+    const hostName = str('hostName', DEFAULT_INVITATION_CONFIG.hostName, 50) || DEFAULT_INVITATION_CONFIG.hostName;
+    const phoneDisplay = str('phoneDisplay', DEFAULT_INVITATION_CONFIG.phoneDisplay, 25);
+    const rawFilm = Array.isArray(data.filmPhotos) ? data.filmPhotos : [];
+
+    const filmPhotos = DEFAULT_INVITATION_CONFIG.filmPhotos.map((def, idx) => {
+      const item = rawFilm[idx] as Record<string, unknown> | undefined;
+      if (!item || typeof item !== 'object') return def;
+      return {
+        ...def,
+        url: typeof item.url === 'string' ? item.url : '',
+        caption: typeof item.caption === 'string' ? item.caption.slice(0, 80) : def.caption,
+      };
+    });
+
+    return {
+      ...DEFAULT_INVITATION_CONFIG,
+      eyebrow: str('eyebrow', DEFAULT_INVITATION_CONFIG.eyebrow, 40),
+      titleLine1: str('titleLine1', DEFAULT_INVITATION_CONFIG.titleLine1, 60),
+      titleLine2: str('titleLine2', DEFAULT_INVITATION_CONFIG.titleLine2, 60),
+      englishSubtitle: str('englishSubtitle', DEFAULT_INVITATION_CONFIG.englishSubtitle, 60),
+      hostName,
+      classNameLabel: str('classNameLabel', DEFAULT_INVITATION_CONFIG.classNameLabel, 40),
+      schoolName: str('schoolName', DEFAULT_INVITATION_CONFIG.schoolName, 120),
+      addressText: str('addressText', DEFAULT_INVITATION_CONFIG.addressText, 200),
+      mapQuery: str('mapQuery', DEFAULT_INVITATION_CONFIG.mapQuery, 200),
+      monthLabel: str('monthLabel', DEFAULT_INVITATION_CONFIG.monthLabel, 24),
+      dayNumber: str('dayNumber', DEFAULT_INVITATION_CONFIG.dayNumber, 8),
+      weekdayLabel: str('weekdayLabel', DEFAULT_INVITATION_CONFIG.weekdayLabel, 24),
+      timeLabel: str('timeLabel', DEFAULT_INVITATION_CONFIG.timeLabel, 24),
+      quote: str('quote', DEFAULT_INVITATION_CONFIG.quote, 220),
+      phoneDisplay,
+      phoneHref: sanitizePhoneHref(phoneDisplay),
+      callButtonLabel: str('callButtonLabel', `Gọi Cho ${hostName}`, 60),
+      polaroidCaption: str('polaroidCaption', hostName, 50),
+      polaroidImageUrl: typeof data.polaroidImageUrl === 'string' ? data.polaroidImageUrl : '',
+      filmPhotos,
+      themeAccent: 'plum',
+      updatedAt: timestampToIso(data.updatedAt || data.createdAt),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, docPath);
   }
 }

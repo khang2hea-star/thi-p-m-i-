@@ -1,34 +1,76 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { X, Copy, Check, AlertCircle } from 'lucide-react';
 import type { InvitationConfig } from '../types/invitation';
-import { buildPersonalizedInviteUrl, hasUnsharedLargeLocalPhotos } from '../utils/invitation';
+import {
+  buildPersonalizedInviteUrl,
+  hasUnsharedLargeLocalPhotos,
+  isDefaultInvitationConfig,
+} from '../utils/invitation';
 import { PolaroidDefaultIllustration } from './YearbookIllustrations';
 
 interface ShareModalProps {
   open: boolean;
   config: InvitationConfig;
+  shortInviteId: string | null;
+  isEnsuringShortLink?: boolean;
   accentPrimary: string;
+  onEnsureShortLink: () => Promise<string | null>;
   onClose: () => void;
 }
 
-export function ShareModal({ open, config, accentPrimary, onClose }: ShareModalProps) {
+export function ShareModal({
+  open,
+  config,
+  shortInviteId,
+  isEnsuringShortLink = false,
+  accentPrimary,
+  onEnsureShortLink,
+  onClose,
+}: ShareModalProps) {
   const [friendName, setFriendName] = useState('');
   const [copied, setCopied] = useState(false);
+
+  const isCustomized = !isDefaultInvitationConfig(config);
+  const ensureRef = useRef(onEnsureShortLink);
+  ensureRef.current = onEnsureShortLink;
+  const attemptedOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (!open) {
+      attemptedOpenRef.current = false;
+      return;
+    }
+    if (isCustomized && !shortInviteId && !attemptedOpenRef.current) {
+      attemptedOpenRef.current = true;
+      void ensureRef.current();
+    }
+  }, [open, isCustomized, shortInviteId]);
 
   if (!open) return null;
 
   const baseUrl = typeof window !== 'undefined' ? window.location.origin + window.location.pathname : '';
-  const shareUrl = buildPersonalizedInviteUrl(baseUrl, friendName, config);
-  const hasTooLargeLocalPhoto = hasUnsharedLargeLocalPhotos(config);
+  const waitingForShortId = isCustomized && !shortInviteId && isEnsuringShortLink;
+  const shareUrl = waitingForShortId
+    ? 'Đang tạo link ngắn...'
+    : buildPersonalizedInviteUrl(baseUrl, friendName, config, shortInviteId);
+  const hasTooLargeLocalPhoto = !shortInviteId && hasUnsharedLargeLocalPhotos(config);
 
   async function handleCopy() {
+    let resolvedId = shortInviteId;
+    if (!resolvedId && isCustomized) {
+      resolvedId = await onEnsureShortLink();
+    }
+    const finalUrl = buildPersonalizedInviteUrl(baseUrl, friendName, config, resolvedId);
     try {
-      await navigator.clipboard.writeText(shareUrl);
+      await navigator.clipboard.writeText(finalUrl);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2400);
     } catch {
       const input = document.getElementById('generated-share-url') as HTMLInputElement | null;
-      input?.select();
+      if (input) {
+        input.value = finalUrl;
+        input.select();
+      }
       document.execCommand?.('copy');
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2400);
@@ -94,21 +136,21 @@ export function ShareModal({ open, config, accentPrimary, onClose }: ShareModalP
         <p className="mb-2.5 flex items-start gap-1.5 text-xs text-[#4f2d49]">
           <Check className="h-3.5 w-3.5 text-[#1f8a4e] shrink-0 mt-0.5" />
           <span>
-            Link dưới đây đã <strong>gói sẵn ảnh bạn tải lên từ máy & toàn bộ nội dung đã sửa</strong> — không cần tạo link https://, gửi cho bạn bè là thấy ngay!
+            Link được <strong>rút gọn siêu ngắn</strong> nhưng vẫn giữ đầy đủ ảnh bạn tải lên &amp; mọi nội dung đã chỉnh sửa!
           </span>
         </p>
 
-        {hasTooLargeLocalPhoto && (
+        {hasTooLargeLocalPhoto && !waitingForShortId && (
           <div className="mb-3 flex items-start gap-2 rounded-lg bg-[#fff3e8] border border-[#f2cda9] px-3 py-2 text-[11px] leading-snug text-[#7a4218]">
             <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-[#c76a22]" />
             <span>
-              Có tấm ảnh cũ dung lượng hơi lớn nên chưa gắn vào link được. Bạn vào <strong>Chỉnh sửa → Hình ảnh</strong> chọn lại ảnh đó một lần là web tự nén gắn vào link luôn nhé!
+              Có tấm ảnh cũ dung lượng hơi lớn nên chưa gắn vào link dự phòng được. Bạn vào <strong>Chỉnh sửa → Hình ảnh</strong> chọn lại ảnh đó một lần nhé!
             </span>
           </div>
         )}
 
         <label htmlFor="share-friend-name" className="block text-xs font-semibold text-[#5a2a51] mb-1.5">
-          Tên bạn bè được mời (tự điền vào “Thân Mời” & form RSVP)
+          Tên bạn bè được mời (tự điền vào “Thân Mời” &amp; form RSVP)
         </label>
         <input
           id="share-friend-name"
@@ -131,8 +173,9 @@ export function ShareModal({ open, config, accentPrimary, onClose }: ShareModalP
           />
           <button
             type="button"
+            disabled={waitingForShortId}
             onClick={() => void handleCopy()}
-            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg px-4 text-sm font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg px-4 text-sm font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-65"
             style={{ backgroundColor: accentPrimary }}
           >
             {copied ? (

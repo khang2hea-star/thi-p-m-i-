@@ -13,7 +13,9 @@ import {
   filterRsvps,
   formatRelativeVietnameseTime,
   hasLocalUploadedPhotos,
+  isDefaultInvitationConfig,
   parseGuestNameFromSearch,
+  parseInviteIdFromSearch,
   sanitizePhoneHref,
   upsertRsvpByKey,
   validateRsvpInput,
@@ -58,6 +60,28 @@ test('personalized invite URL builds and parses Vietnamese names cleanly', () =>
   const parsed = parseGuestNameFromSearch(url.slice(url.indexOf('?')));
   assert.equal(parsed, 'Ngọc Hân');
   assert.equal(buildPersonalizedInviteUrl('https://example.com/', '   '), 'https://example.com/');
+});
+
+test('short invite URL stays compact with ?i= and skips hash on default config', () => {
+  assert.equal(isDefaultInvitationConfig(DEFAULT_INVITATION_CONFIG), true);
+  assert.equal(
+    buildPersonalizedInviteUrl('https://thi-p-m-i-virid.vercel.app/', '', DEFAULT_INVITATION_CONFIG),
+    'https://thi-p-m-i-virid.vercel.app/'
+  );
+
+  const edited = {
+    ...DEFAULT_INVITATION_CONFIG,
+    hostName: 'Gia Khang',
+    polaroidImageUrl: `data:image/webp;base64,${'A'.repeat(12000)}`,
+  };
+  assert.equal(isDefaultInvitationConfig(edited), false);
+
+  const shortUrl = buildPersonalizedInviteUrl('https://thi-p-m-i-virid.vercel.app/', 'Bảo Châu', edited, 'k7m2p9x4');
+  assert.ok(shortUrl.startsWith('https://thi-p-m-i-virid.vercel.app/?i=k7m2p9x4&to='));
+  assert.ok(!shortUrl.includes('#d='));
+  assert.ok(shortUrl.length < 80);
+  assert.equal(parseInviteIdFromSearch(shortUrl.slice(shortUrl.indexOf('?'))), 'k7m2p9x4');
+  assert.equal(parseInviteIdFromSearch('?i=bad!id'), '');
 });
 
 test('encode and decode invitation config preserves Vietnamese text, compact uploaded photos, shareable URLs, and locks plum color', () => {

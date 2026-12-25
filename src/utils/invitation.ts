@@ -316,19 +316,73 @@ export function parseGuestNameFromSearch(search: string): string {
   return raw.trim().slice(0, 60);
 }
 
+export function parseInviteIdFromSearch(search: string): string {
+  const params = new URLSearchParams(search);
+  const raw = (params.get('i') || '').trim();
+  return /^[a-zA-Z0-9_-]{3,32}$/.test(raw) ? raw : '';
+}
+
+export function isDefaultInvitationConfig(
+  config: InvitationConfig,
+  base: InvitationConfig = DEFAULT_INVITATION_CONFIG
+): boolean {
+  const textMatch =
+    config.eyebrow === base.eyebrow &&
+    config.titleLine1 === base.titleLine1 &&
+    config.titleLine2 === base.titleLine2 &&
+    config.englishSubtitle === base.englishSubtitle &&
+    config.hostName === base.hostName &&
+    config.classNameLabel === base.classNameLabel &&
+    config.schoolName === base.schoolName &&
+    config.addressText === base.addressText &&
+    config.mapQuery === base.mapQuery &&
+    config.monthLabel === base.monthLabel &&
+    config.dayNumber === base.dayNumber &&
+    config.weekdayLabel === base.weekdayLabel &&
+    config.timeLabel === base.timeLabel &&
+    config.quote === base.quote &&
+    config.phoneDisplay === base.phoneDisplay &&
+    config.callButtonLabel === base.callButtonLabel &&
+    config.polaroidCaption === base.polaroidCaption &&
+    (config.polaroidImageUrl || '') === (base.polaroidImageUrl || '');
+
+  if (!textMatch) return false;
+  if (!Array.isArray(config.filmPhotos) || config.filmPhotos.length !== base.filmPhotos.length) {
+    return false;
+  }
+  return config.filmPhotos.every((photo, index) => {
+    const def = base.filmPhotos[index];
+    return (photo.url || '') === (def.url || '') && photo.caption === def.caption;
+  });
+}
+
 export function buildPersonalizedInviteUrl(
   baseUrl: string,
   guestName: string,
-  config?: InvitationConfig
+  config?: InvitationConfig,
+  shortInviteId?: string | null
 ): string {
   const trimmedBase = baseUrl.split('#')[0].split('?')[0];
   const cleanGuest = guestName.trim();
+  const cleanShortId =
+    typeof shortInviteId === 'string' && /^[a-zA-Z0-9_-]{3,32}$/.test(shortInviteId.trim())
+      ? shortInviteId.trim()
+      : '';
+
   const params = new URLSearchParams();
+  if (cleanShortId) {
+    params.set('i', cleanShortId);
+  }
   if (cleanGuest) {
     params.set('to', cleanGuest.slice(0, 60));
   }
   const query = params.toString();
-  const hash = config ? `#d=${encodeInvitationToToken(config)}` : '';
+
+  if (cleanShortId || !config || isDefaultInvitationConfig(config)) {
+    return `${trimmedBase}${query ? `?${query}` : ''}`;
+  }
+
+  const hash = `#d=${encodeInvitationToToken(config)}`;
   return `${trimmedBase}${query ? `?${query}` : ''}${hash}`;
 }
 

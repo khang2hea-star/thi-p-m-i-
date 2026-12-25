@@ -75,6 +75,61 @@ service cloud.firestore {
         && (!('invitationSnapshot' in data) || isValidSnapshot(data.invitationSnapshot));
     }
 
+    function isValidFilmItem(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'url', 'caption', 'variant'])
+        && item.keys().hasOnly(['id', 'url', 'caption', 'variant'])
+        && item.id is string && item.id.size() >= 1 && item.id.size() <= 16
+        && item.url is string && item.url.size() <= 80000
+        && item.caption is string && item.caption.size() <= 80
+        && item.variant in ['uniform', 'classroom', 'campus', 'friends', 'sunset'];
+    }
+
+    function isValidInvite(data, inviteId) {
+      return data.keys().hasAll([
+          'id', 'ownerKey', 'eyebrow', 'titleLine1', 'titleLine2', 'englishSubtitle',
+          'hostName', 'classNameLabel', 'schoolName', 'addressText', 'mapQuery',
+          'monthLabel', 'dayNumber', 'weekdayLabel', 'timeLabel', 'quote',
+          'phoneDisplay', 'callButtonLabel', 'polaroidCaption', 'polaroidImageUrl',
+          'filmPhotos', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerKey', 'eyebrow', 'titleLine1', 'titleLine2', 'englishSubtitle',
+          'hostName', 'classNameLabel', 'schoolName', 'addressText', 'mapQuery',
+          'monthLabel', 'dayNumber', 'weekdayLabel', 'timeLabel', 'quote',
+          'phoneDisplay', 'callButtonLabel', 'polaroidCaption', 'polaroidImageUrl',
+          'filmPhotos', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == inviteId && inviteId.size() <= 32
+        && data.ownerKey is string && isValidId(data.ownerKey)
+        && data.eyebrow is string && data.eyebrow.size() <= 40
+        && data.titleLine1 is string && data.titleLine1.size() <= 60
+        && data.titleLine2 is string && data.titleLine2.size() <= 60
+        && data.englishSubtitle is string && data.englishSubtitle.size() <= 60
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 50
+        && data.classNameLabel is string && data.classNameLabel.size() <= 40
+        && data.schoolName is string && data.schoolName.size() <= 120
+        && data.addressText is string && data.addressText.size() <= 200
+        && data.mapQuery is string && data.mapQuery.size() <= 200
+        && data.monthLabel is string && data.monthLabel.size() <= 24
+        && data.dayNumber is string && data.dayNumber.size() <= 8
+        && data.weekdayLabel is string && data.weekdayLabel.size() <= 24
+        && data.timeLabel is string && data.timeLabel.size() <= 24
+        && data.quote is string && data.quote.size() <= 220
+        && data.phoneDisplay is string && data.phoneDisplay.size() <= 25
+        && data.callButtonLabel is string && data.callButtonLabel.size() <= 60
+        && data.polaroidCaption is string && data.polaroidCaption.size() <= 50
+        && data.polaroidImageUrl is string && data.polaroidImageUrl.size() <= 250000
+        && data.filmPhotos is list && data.filmPhotos.size() == 5
+        && isValidFilmItem(data.filmPhotos[0])
+        && isValidFilmItem(data.filmPhotos[1])
+        && isValidFilmItem(data.filmPhotos[2])
+        && isValidFilmItem(data.filmPhotos[3])
+        && isValidFilmItem(data.filmPhotos[4])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Shared real-time yearbook RSVP list (1 newest entry per hashed IP document ID)
     match /rsvps/{rsvpId} {
       allow get: if isValidId(rsvpId);
@@ -94,6 +149,26 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['guestName', 'message', 'status', 'updatedAt', 'invitationSnapshot']);
 
       allow delete: if isValidId(rsvpId);
+    }
+
+    // Short-ID customized invitations (?i=<inviteId>) — direct get only, no collection scraping
+    match /invites/{inviteId} {
+      allow get: if isValidId(inviteId);
+      allow list: if false;
+
+      allow create: if isValidId(inviteId)
+        && isValidInvite(incoming(), inviteId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(inviteId)
+        && isValidInvite(incoming(), inviteId)
+        && incoming().id == existing().id
+        && incoming().ownerKey == existing().ownerKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
     }
   }
 }
