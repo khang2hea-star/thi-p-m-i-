@@ -42,8 +42,8 @@ import {
   subscribeToServerRsvps,
 } from './firebase';
 
-const LOCAL_CONFIG_KEY = 'ky-yeu-config-v2';
-const LEGACY_CONFIG_KEY = 'ky-yeu-config-v1';
+const LOCAL_CONFIG_KEY = 'ky-yeu-config-v3';
+const LEGACY_CONFIG_KEYS = ['ky-yeu-config-v1', 'ky-yeu-config-v2'];
 const LEGACY_LOCAL_RSVPS_KEY = 'ky-yeu-rsvps-v1';
 const BG_MUSIC_PRIMARY = '/bg-music.mp3';
 const BG_MUSIC_FALLBACK = '/assets/aistudio/Following_-_Watch_videos_from_creators_you_follow_-_TikTok_6d2464f0.mp3';
@@ -66,9 +66,11 @@ function enforceLockedColor(cfg: InvitationConfig): InvitationConfig {
 
 function readInitialConfig(): InvitationConfig {
   if (typeof window !== 'undefined') {
-    // Wipe legacy v1 storage so every browser resets cleanly to the original blush-pink background & default art
+    // Wipe legacy v1/v2 storage so every browser resets cleanly to the original blush-pink background & default art
     try {
-      localStorage.removeItem(LEGACY_CONFIG_KEY);
+      for (const legacyKey of LEGACY_CONFIG_KEYS) {
+        localStorage.removeItem(legacyKey);
+      }
     } catch {
       // ignore storage errors
     }

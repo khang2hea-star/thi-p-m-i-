@@ -16,12 +16,13 @@
 }
 
 :root {
-  color-scheme: light;
+  color-scheme: light only;
 }
 
 html {
   scroll-behavior: smooth;
   font-family: var(--font-sans);
+  background-color: #f6e9f0;
 }
 
 .font-display {
